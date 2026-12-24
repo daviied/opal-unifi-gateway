@@ -15,6 +15,8 @@ import (
 type Env struct {
 	Devices map[string]string       // "br0" -> "br-lan", "eth1" -> "eth0.2"
 	Addrs   map[string]netip.Prefix // "br0" -> 192.168.1.1/24
+	VPN     bool                    // WireGuard is available
+	IPSet   bool                    // dnsmasq can collect addresses
 }
 
 const (
@@ -109,6 +111,9 @@ func opens(chain string, r udapi.Rule) bool {
 }
 
 func ruleLines(r udapi.Rule, sets map[string]udapi.Set, e Env, known map[string]bool) ([]string, error) {
+	if r.Mode != nil {
+		r.Unknown = append(r.Unknown, "routingMode")
+	}
 	if len(r.Unknown) > 0 {
 		return nil, fmt.Errorf("it uses %s, which is not supported", strings.Join(r.Unknown, ", "))
 	}
@@ -334,6 +339,13 @@ func matches(side string, m udapi.Match, sets map[string]udapi.Set, e Env) ([]ma
 	for _, name := range m.Sets {
 		neg := strings.HasPrefix(name, "!")
 		name = strings.TrimPrefix(name, "!")
+		if strings.HasPrefix(name, "trafficroute_dn_") {
+			if !e.IPSet || neg || !okName.MatchString(name) {
+				return nil, fmt.Errorf("routes for domains are not available")
+			}
+			and([]match{{text: fmt.Sprintf(" -m set --match-set %s %s", setName(name), map[string]string{"s": "src", "d": "dst"}[side])}})
+			continue
+		}
 		if s, ok := sets[name]; ok {
 			var err error
 			switch s.Identification.Type {

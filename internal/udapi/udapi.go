@@ -33,7 +33,26 @@ var Features = map[string]int{
 	"services/systemLog":    20,
 	"services/upnp":         20,
 	"vpn/wireguard/servers": 20,
+	"vpn/wireguard/clients": 20,
+	"services/dohProxy":     20,
+
+	// The controller sends the WireGuard clients only to a gateway that also
+	// has OpenVPN, and the tables for the traffic routes only to one with
+	// the monitors. The plan reports the OpenVPN connections as not possible.
+	"vpn/openvpn/peers":    20,
+	"vpn/openvpn/raws":     20,
+	"sla/monitors":         1,
+	"sla/policies":         1,
+	"services/wanFailover": 17,
 }
+
+// The bits that turn on more functions in the controller. The names are from
+// the controller.
+const (
+	Caps     = 1 << 9             // WireGuard client
+	USGCaps  = 12 | 1<<22 | 1<<23 // traffic schedules and traffic routes
+	USG2Caps = 1<<3 | 1<<20       // encrypted DNS, and its custom servers
+)
 
 type ID struct {
 	ID string `json:"id"`
@@ -132,12 +151,17 @@ type Rule struct {
 	Source          Match    `json:"source"`
 	Destination     Match    `json:"destination"`
 	Translation     *Match   `json:"translation"`
-	Unknown         []string `json:"-"`
+	// Mode is only in the rules of "firewall/pbr" (traffic routes).
+	Mode *struct {
+		Mode  string `json:"mode"`
+		Table int    `json:"pbrTable"`
+	} `json:"routingMode"`
+	Unknown []string `json:"-"`
 }
 
 var ruleKeys = set("id", "chain", "target", "description", "enabled", "ipVersion", "protocol",
 	"inInterface", "outInterface", "connectionState", "source", "destination", "translation",
-	"icmpType", "log", "originId", "negateInInterface", "negateOutInterface")
+	"icmpType", "log", "originId", "negateInInterface", "negateOutInterface", "routingMode")
 var matchKeys = set("address", "mac", "port", "sets")
 
 func set(k ...string) map[string]bool {
@@ -244,6 +268,22 @@ type WireGuard struct {
 	} `json:"remotePeers"`
 }
 
+type WireGuardClient struct {
+	ID         string   `json:"id"`
+	Enabled    bool     `json:"enabled"`
+	PrivateKey string   `json:"privateKey"`
+	Addresses  []string `json:"interfaceIPs"`
+	DNS        []string `json:"dnsServers"`
+	Peers      []struct {
+		PublicKey    string   `json:"publicKey"`
+		PresharedKey string   `json:"preSharedKey"`
+		AllowedIPs   []string `json:"allowedIPs"`
+		Address      string   `json:"address"`
+		Port         int      `json:"port"`
+		KeepAlive    int      `json:"persistentKeepAlive"`
+	} `json:"remotePeers"`
+}
+
 type Config struct {
 	Version    int         `json:"version"`
 	Interfaces []Interface `json:"interfaces"`
@@ -264,8 +304,26 @@ type Config struct {
 			} `json:"connectivity"`
 		} `json:"global"`
 	} `json:"qos/ip"`
-	WireGuard []WireGuard `json:"vpn/wireguard/servers"`
-	Services  struct {
+	WireGuard  []WireGuard       `json:"vpn/wireguard/servers"`
+	Clients    []WireGuardClient `json:"vpn/wireguard/clients"`
+	OpenVPN    []json.RawMessage `json:"vpn/openvpn/peers"`
+	OpenVPNRaw []json.RawMessage `json:"vpn/openvpn/raws"`
+	PBR        struct {
+		Rules []Rule `json:"rules"`
+	} `json:"firewall/pbr"`
+	Tables []struct {
+		ID          int    `json:"id"`
+		Interface   string `json:"interface"`
+		Description string `json:"description"`
+	} `json:"routes/tables"`
+	Services struct {
+		DoH struct {
+			Enabled   bool `json:"enabled"`
+			Instances []struct {
+				Port    int               `json:"port"`
+				Servers []json.RawMessage `json:"servers"`
+			} `json:"instances"`
+		} `json:"dohProxy"`
 		NTP struct {
 			Enabled bool     `json:"enabled"`
 			Servers []string `json:"ntpServers"`
@@ -298,6 +356,10 @@ type Config struct {
 				Alias  string `json:"aliasName"`
 				Target string `json:"targetName"`
 			} `json:"cnameRecords"`
+			IPSets []struct {
+				Hosts []string `json:"hosts"`
+				Sets  []string `json:"ipsets"`
+			} `json:"ipsets"`
 			MX []struct {
 				Domain   string `json:"domainName"`
 				Host     string `json:"mailServerHostname"`

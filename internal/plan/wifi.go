@@ -127,6 +127,15 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 			skip("Wi-Fi %q: %s", ssid, reason)
 			continue
 		}
+		script := f.Option == nil || f.Option("sae")
+		switch {
+		case enc == "sae-mixed" && (f.Basic || !script || f.Feature != nil && !f.Feature("sae")):
+			enc = "psk2+ccmp"
+			skip("Wi-Fi %q on %s: WPA3 is not in the Wi-Fi software of the Opal, so it uses WPA2", ssid, band)
+		case enc == "sae" && (f.Basic || !script):
+			skip("Wi-Fi %q on %s: WPA3 is not in the Wi-Fi software of the Opal. Use WPA2/WPA3 or WPA2 for this network", ssid, band)
+			continue
+		}
 		net := "lan"
 		if _, vid, ok := strings.Cut(c[a+"br.devname"], "."); ok {
 			net = Prefix + vid
@@ -207,6 +216,10 @@ func encryption(c APConfig, a string) (string, string) {
 				mgmt[m] = true
 			}
 		}
+	}
+	// "WPA2/WPA3" has only SAE as its key type.
+	if mgmt["SAE"] && c[a+"wpa3.transition"] == "enabled" {
+		mgmt["WPA-PSK"] = true
 	}
 	key := c[a+"wpa.psk"]
 	if mgmt["WPA-EAP"] || mgmt["WPA-EAP-SHA256"] {

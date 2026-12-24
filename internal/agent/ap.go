@@ -37,9 +37,11 @@ func otherMAC(mac string, flip byte) string {
 // The functions that UniFi can offer for the access point. Without them it does
 // not offer 802.11ac channel widths and a minimum data rate.
 const (
-	wifiCaps    = 512
-	radioCaps2G = 16420
-	radioCaps5G = 117506052
+	wifiCaps = 1<<9 | 1<<17 // minimum data rate, WPA3
+	// Without this, UniFi removes the WPA3 networks from the access point.
+	radioCaps2WPA3 = 1
+	radioCaps2G    = 16420
+	radioCaps5G    = 117506052
 )
 
 func apDescriptor(mac, hostname string) inform.Descriptor {
@@ -59,6 +61,7 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	m["ip"] = s.address(kindWiFi)
 	if t, ok := m["radio_table"].([]map[string]any); ok {
 		for _, r := range t {
+			r["radio_caps2"] = radioCaps2WPA3
 			if r["radio"] == "na" {
 				r["is_11ac"], r["has_dfs"], r["radio_caps"] = true, true, radioCaps5G
 			} else {

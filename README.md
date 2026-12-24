@@ -98,8 +98,11 @@ The settings are tested with a real UniFi OS Server and a simulated Opal. Items 
 | VPN server (WireGuard) | Needs WireGuard. Not tested on a real Opal. |
 | Internet (WAN): DHCP, static, PPPoE, VLAN, DNS, MAC clone | Optional, off by default. PPPoE and VLAN are not tested live. |
 | Restart from UniFi, Locate | Yes |
-| VPN client, OpenVPN, IPsec, Teleport, L2TP | No. UniFi does not send them to this model, or the Opal does not have them. Use the GL.iNet page. |
-| IDS/IPS, traffic identification, country block, traffic rules and routes, content filter, encrypted DNS | No. The Opal does not have sufficient memory or functions. |
+| VPN client (WireGuard) with traffic routes for devices, networks and addresses | Needs WireGuard. Tested with simulated tunnels, not on a real Opal. If the VPN is off, the traffic of the route stops, also if the kill switch in UniFi is off. |
+| Traffic routes for domains | Only if the DNS server of the Opal has the `ipset` function (`dnsmasq-full`) |
+| Encrypted DNS | Yes. If no encrypted server answers, for example at a hotel login page, the Opal uses the normal DNS servers. |
+| OpenVPN, IPsec, Teleport, L2TP | No. UniFi does not send them to this model, or the Opal does not have them. Use the GL.iNet page. |
+| IDS/IPS, traffic identification, country block, traffic rules, content filter | No. The Opal does not have sufficient memory or functions. |
 | Speed test, guest portal, IPv6, SNMP, second internet connection | No |
 | Firmware update from UniFi | No. Use the GL.iNet page. |
 
@@ -129,7 +132,7 @@ These settings are tested with a simulated radio. The Wi-Fi software of the Opal
 | RADIUS login (WPA2 Enterprise) | If the Opal has the full hostapd |
 | Speed limit for each client | Needs `tc` and `kmod-sched`. Not tested on a real Opal. |
 | Lights on or off, Locate, static address | Yes |
-| WPA3 | No. UniFi does not offer it for this access point model. |
+| WPA3, WPA2/WPA3 | If the Wi-Fi software of the Opal has it. If not, WPA2/WPA3 networks use WPA2. Not tested on a real Opal. |
 | Band steering, Hotspot 2.0, mesh, a VLAN from RADIUS | No |
 
 The Opal page shows each UniFi setting that the Opal cannot apply. The program does not change an unknown firewall rule into a wider one. It does not apply that rule.

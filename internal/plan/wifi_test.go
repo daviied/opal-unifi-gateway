@@ -65,3 +65,38 @@ func TestEncryption(t *testing.T) {
 		}
 	}
 }
+
+func TestWPA3Software(t *testing.T) {
+	yes, no := func(string) bool { return true }, func(string) bool { return false }
+	for _, x := range []struct {
+		mgmt            string
+		basic           bool
+		option, feature func(string) bool
+		want            string
+	}{
+		{"WPA-PSK SAE", false, yes, yes, "sae-mixed"}, {"WPA-PSK SAE", false, yes, no, "psk2+ccmp"},
+		{"WPA-PSK SAE", true, yes, yes, "psk2+ccmp"}, {"WPA-PSK SAE", false, no, yes, "psk2+ccmp"},
+		{"SAE", false, yes, no, "sae"}, {"SAE", false, no, yes, ""}, {"SAE", true, yes, yes, ""},
+	} {
+		c := APConfig{"radio.1.phyname": Radio2G, "wireless.1.parent": Radio2G, "wireless.1.devname": "ath0", "wireless.1.ssid": "x", "wireless.1.status": "enabled", "wireless.1.mode": "master", "wireless.1.usage": "user",
+			"aaa.1.devname": "ath0", "aaa.1.wpa": "2", "aaa.1.wpa.psk": "password", "aaa.1.wpa.key.1.mgmt": "SAE"}
+		if x.mgmt != "SAE" {
+			c["aaa.1.wpa3.transition"] = "enabled"
+		}
+		p, err := BuildWiFi(c, WiFiFacts{Radios: []Radio{{Name: "radio0"}}, Basic: x.basic, Option: x.option, Feature: x.feature})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if len(p.Sections) > 0 {
+			for _, o := range p.Sections[0].Opts {
+				if o[0] == "encryption" {
+					got = o[1]
+				}
+			}
+		}
+		if got != x.want {
+			t.Errorf("%q basic=%v: %q, want %q (%q)", x.mgmt, x.basic, got, x.want, p.Skipped)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/daviied/opal-unifi-gateway/internal/doh"
 	"github.com/daviied/opal-unifi-gateway/internal/udapi"
 )
 
@@ -17,11 +18,15 @@ type Run struct {
 	MDNS    []string // network devices that share mDNS
 	DDNS    []udapi.DDNSClient
 	Tunnels []Tunnel
+	DoH     []doh.Upstream // encrypted DNS
 }
 
-// Tunnel is one WireGuard server.
+// Tunnel is one WireGuard server or client.
 type Tunnel struct {
-	Device string // wgsrv1
+	Device string // wgsrv1 or wgclt1
+	Client bool
+	Table  int    // the traffic with Mark uses this routing table
+	Mark   string // 0x10000000/0xf0000000
 	Config string // for "wg setconf"
 	Addrs  []string
 	Routes []string // networks behind the clients
@@ -240,10 +245,11 @@ func buildServices(c *udapi.Config, p *Plan, nets []local, corp, guest []string,
 			say("Dynamic DNS %s", x.HostName)
 		}
 	}
-	buildVPN(c, p, corp, f, skip, say)
+	buildVPN(c, p, corp, guest, f, skip, say)
+	buildDoH(c, p, skip, say)
 }
 
-func buildVPN(c *udapi.Config, p *Plan, corp []string, f Facts, skip, say sayFn) {
+func buildVPN(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip, say sayFn) {
 	var devs []string
 	for _, w := range c.WireGuard {
 		if !w.Enabled {
@@ -287,13 +293,9 @@ func buildVPN(c *udapi.Config, p *Plan, corp []string, f Facts, skip, say sayFn)
 			p.Sections = append(p.Sections, forwarding(x[0], x[1]))
 		}
 	}
-	for _, ch := range c.Filter {
-		for _, r := range ch.Rules {
-			if r.InInterface != nil && strings.HasPrefix(r.InInterface.ID, "wgclt") && !strings.HasSuffix(r.InInterface.ID, "+") {
-				skip("VPN client: UniFi does not send its settings to the Opal. Use the VPN client on the GL.iNet page")
-				return
-			}
-		}
+	buildClients(c, p, corp, guest, f, skip, say)
+	if len(c.OpenVPN)+len(c.OpenVPNRaw) > 0 {
+		skip("OpenVPN: only WireGuard is supported. Use the OpenVPN page of GL.iNet")
 	}
 }
 

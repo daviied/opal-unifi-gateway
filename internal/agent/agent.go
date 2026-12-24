@@ -337,6 +337,7 @@ func lanRange(lan router.Net) *dhcpRange {
 
 // Run informs the controller until ctx stops.
 func (a *Agent) Run(ctx context.Context) {
+	defer a.leave()
 	for {
 		a.mu.Lock()
 		wifi, ports := a.settings.WiFi, a.settings.Ports

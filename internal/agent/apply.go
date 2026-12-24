@@ -47,6 +47,12 @@ func tool(name string) bool {
 	case "wireguard":
 		_, err := exec.LookPath("wg")
 		return err == nil
+	case "ipset":
+		if _, err := exec.LookPath("ipset"); err != nil {
+			return false
+		}
+		out, err := router.Run("dnsmasq", "--version")
+		return err == nil && slices.Contains(strings.Fields(out), "ipset")
 	case "tc":
 		_, err := exec.LookPath("tc")
 		return err == nil
@@ -83,7 +89,8 @@ type Active struct {
 //	1: the VLAN numbers of a switch without "vid"
 //	2: DHCP options, DNS record types, time, log, UPnP, smart queues, mDNS,
 //	   dynamic DNS and the VPN server
-const planVersion = 2
+//	3: the VPN clients, the traffic routes and encrypted DNS
+const planVersion = 3
 
 // wifiPlanVersion is the same for the access point.
 //
@@ -466,6 +473,7 @@ func Restore(kind string) error {
 	if kind == kindGateway {
 		writeDNS(nil)
 		dropTunnels(nil)
+		dropPolicy(nil)
 	}
 	return reload(kind, false)
 }
@@ -492,6 +500,14 @@ func hooked() bool {
 		}
 		// "-I chain 1 -j target" becomes "-C chain -j target".
 		if _, err := router.Iptables("", "iptables", "-C", h[1], h[3], h[4]); err != nil {
+			return false
+		}
+	}
+	for _, h := range plan.PolicyHooks() {
+		if h[2] != "-I" {
+			continue
+		}
+		if _, err := router.Iptables("", "iptables", h[0], h[1], "-C", h[3], h[5], h[6]); err != nil {
 			return false
 		}
 	}
@@ -531,6 +547,28 @@ func Firewall() ([]string, error) {
 	for _, h := range plan.Hooks(customChains()) {
 		_, err := router.Iptables("", "iptables", h...)
 		if err != nil && h[0] != "-D" {
+			return skipped, err
+		}
+	}
+	env.VPN, env.IPSet = tool("wireguard"), tool("ipset")
+	if cfg != nil && env.IPSet {
+		makeSets(plan.DomainSets(cfg))
+	}
+	rules, more := plan.Policy(cfg, env)
+	_, err := router.Iptables(rules, "iptables-restore", "--noflush")
+	if err != nil && env.IPSet {
+		// The firewall can be without the function for these groups.
+		env.IPSet = false
+		rules, more = plan.Policy(cfg, env)
+		_, err = router.Iptables(rules, "iptables-restore", "--noflush")
+	}
+	skipped = append(skipped, more...)
+	if err != nil {
+		return skipped, fmt.Errorf("traffic routes: %w", err)
+	}
+	for _, h := range plan.PolicyHooks() {
+		_, err := router.Iptables("", "iptables", h...)
+		if err != nil && h[2] != "-D" {
 			return skipped, err
 		}
 	}

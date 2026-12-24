@@ -112,7 +112,7 @@ func (s *sample) fill(m map[string]any, mac string) {
 		"path": "/system/ubios/udm/configuration", "version": 48,
 		"versionDetail": udapi.Features, "versionFormat": "v2",
 	}
-	m["udapi_caps"] = 0
+	m["udapi_caps"], m["usg_caps"], m["usg2_caps"] = udapi.Caps, udapi.USGCaps, udapi.USG2Caps
 	m["internet"] = s.pingOK
 
 	// The controller uses the port "name" as the interface identifier.
