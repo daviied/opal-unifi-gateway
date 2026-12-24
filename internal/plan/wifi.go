@@ -45,6 +45,10 @@ type WiFiFacts struct {
 	// Option says if the Wi-Fi scripts of the router know a setting, and
 	// Feature if its hostapd has a function. Both can be nil: all are known.
 	Option, Feature func(string) bool
+	// KeyVLAN says if hostapd can use another VLAN for a password.
+	KeyVLAN bool
+	// Dir is the directory for the password files.
+	Dir string
 	// Basic leaves out the settings that a driver can refuse.
 	Basic bool
 	// Now is the time of the router, for the schedules.
@@ -162,6 +166,10 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 		}
 		an := apNet{enc: enc, c: c, w: w, a: a, dev: c[w+"devname"], five: r.FiveGHz, name: fmt.Sprintf("Wi-Fi %q on %s", ssid, band), f: f, s: &s, skip: skip}
 		if !an.access() {
+			n--
+			continue
+		}
+		if !an.privateKeys(p, n) {
 			n--
 			continue
 		}

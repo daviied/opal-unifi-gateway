@@ -55,6 +55,7 @@ type apNet struct {
 	s         *Section
 	skip      sayFn
 	extended  bool
+	manyKeys  bool // see privatekeys.go
 	done      []string
 }
 
@@ -160,7 +161,7 @@ func (n *apNet) macFilter() bool {
 
 func (n *apNet) options() {
 	c, w, a, s := n.c, n.w, n.a, n.s
-	if n.on(a+"ft.status") && n.can("fast roaming", "ieee80211r", "11r") {
+	if n.on(a+"ft.status") && !n.manyKeys && n.can("fast roaming", "ieee80211r", "11r") {
 		s.opt("ieee80211r", "1")
 		s.opt("ft_over_ds", "0")
 		if !strings.Contains(c[a+"wpa.key.1.mgmt"], "EAP") {

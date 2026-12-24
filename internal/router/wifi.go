@@ -53,6 +53,7 @@ type Station struct {
 	RxRate, TxRate int64 // kbit/s
 	Inactive       int64 // ms
 	RxPkts, TxPkts int64
+	VLAN           int // from a private password, 0: the network of the Wi-Fi
 }
 
 type wirelessStatus map[string]struct {
@@ -103,7 +104,13 @@ func ubus(out any, args ...string) bool {
 func WiFi(seen map[string]Seen) []VAP {
 	vaps := interfaces()
 	for i := range vaps {
-		vaps[i].Stations, _ = stations(vaps[i].IfName, seen)
+		v := &vaps[i]
+		v.Stations, _ = stations(v.IfName, seen)
+		// The clients of a private password can be on an interface of their own.
+		for _, k := range keyVLANs(v.BSSID) {
+			l, _ := stations(k.IfName, seen)
+			v.Stations = withVLAN(v.Stations, l, k.VLAN)
+		}
 	}
 	return vaps
 }

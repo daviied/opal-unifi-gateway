@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -37,7 +39,7 @@ func otherMAC(mac string, flip byte) string {
 // The functions that UniFi can offer for the access point. Without them it does
 // not offer 802.11ac channel widths and a minimum data rate.
 const (
-	wifiCaps = 1<<9 | 1<<17 // minimum data rate, WPA3
+	wifiCaps = 1<<9 | 1<<17 | 1<<20 // minimum data rate, WPA3, private passwords
 	// Without this, UniFi removes the WPA3 networks from the access point.
 	radioCaps2WPA3 = 1
 	radioCaps2G    = 16420
@@ -85,6 +87,7 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 		byMAC[c.MAC] = c
 	}
 	vaps := []map[string]any{}
+	var sum router.Bytes
 	count := map[string]int{}
 	live := map[string]router.VAP{}
 	for _, v := range s.wifi {
@@ -104,8 +107,14 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 				delete(e, "signal")
 				delete(e, "rssi")
 			}
+			if c.VLAN > 0 {
+				e["vlan_id"] = c.VLAN
+			}
 			if k, ok := byMAC[c.MAC]; ok {
 				e["ip"], e["hostname"] = k.IP, k.Name
+				b := s.traffic[k.IP]
+				e["tx_bytes"], e["rx_bytes"] = b.Down, b.Up
+				sum = sum.Add(b)
 			}
 			sta = append(sta, e)
 		}
@@ -129,7 +138,7 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	up := counters(map[string]any{
 		"name": "eth0", "ip": s.address(kindWiFi), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
 		"speed": 1000, "full_duplex": true, "num_port": 1, "time_delta": 10.0,
-	}, s.lanC)
+	}, carries(router.Bytes{Down: sum.Up, Up: sum.Down})) // the uplink sees the other direction
 	m["if_table"] = []map[string]any{up}
 	m["uplink"] = "eth0"
 	// The access point names its neighbor as a real one does with LLDP. Without
@@ -156,6 +165,7 @@ func wifiFacts() (plan.WiFiFacts, error) {
 		}
 	}
 	f.Option, f.Feature, f.Now = wifiOption(), wifiFeature(), clock()
+	f.KeyVLAN, f.Dir = keyVLAN(), Dir
 	return wifiFactsFrom(router.ParseUCI(show), f), nil
 }
 
@@ -188,6 +198,17 @@ func wifiFeature() func(string) bool {
 		return nil
 	}
 	return has
+}
+
+// keyVLAN looks in hostapd for the names of the entries, because hostapd cannot
+// tell if it knows them, and refuses the full password file if it does not.
+func keyVLAN() bool {
+	p, err := exec.LookPath("hostapd")
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile(p)
+	return err == nil && bytes.Contains(b, []byte("\x00vlanid\x00")) && bytes.Contains(b, []byte("\x00vlan_file\x00"))
 }
 
 // clock reads the time of the router. Go does not know the time zone file of

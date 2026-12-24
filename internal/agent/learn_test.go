@@ -65,3 +65,27 @@ func TestTopology(t *testing.T) {
 		t.Errorf("the gateway must report the access point: %v", macs)
 	}
 }
+
+func TestTrafficOfClients(t *testing.T) {
+	s := &sample{
+		lan:     router.Net{Device: "br-lan"},
+		clients: []router.Client{{MAC: "a", IP: "192.168.8.2", Device: "br-lan"}, {MAC: "b", IP: "192.168.8.3", Device: "br-lan"}},
+		wifi:    []router.VAP{{IfName: "wlan0", Stations: []router.Station{{MAC: "b"}}}},
+		ports:   []router.Port{{Up: true}, {}},
+		wired:   map[string]int{"a": 0, "b": 0},
+		traffic: map[string]router.Bytes{"192.168.8.2": {Down: 900, Up: 10}, "192.168.8.3": {Down: 70, Up: 5}},
+	}
+	gw := s.macTable()
+	if len(gw) != 2 || gw[1]["rx_bytes"] != int64(70) || gw[1]["tx_bytes"] != int64(5) {
+		t.Errorf("the gateway must have the traffic of all clients: %v", gw)
+	}
+	m := map[string]any{"default": false}
+	s.fillPorts(m, "gw")
+	p := m["port_table"].([]map[string]any)
+	if l := p[0]["mac_table"].([]map[string]any); len(l) != 1 || l[0]["mac"] != "a" || p[0]["tx_bytes"] != int64(900) {
+		t.Errorf("port 1 has only the wired client: %v", p[0])
+	}
+	if up := p[portsUplink-1]; up["rx_bytes"] != int64(900) || up["tx_bytes"] != int64(10) {
+		t.Errorf("the uplink has the other direction: %v", up)
+	}
+}

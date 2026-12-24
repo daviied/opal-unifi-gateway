@@ -54,6 +54,8 @@ type Plan struct {
 	// Packages has the OpenWrt packages for the skipped settings.
 	Packages []string
 	Run      Run
+	// Files are the password files for the Wi-Fi: name -> text.
+	Files map[string]string
 	// WiFi is only for the access point.
 	WiFi *WiFiRun
 }

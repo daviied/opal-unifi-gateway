@@ -69,7 +69,9 @@ type sample struct {
 	// wired has the LAN port index of each device with a cable.
 	wired map[string]int
 	// apMAC is the emulated access point, if it is in use.
-	apMAC    string
+	apMAC string
+	// traffic is the internet traffic of each address.
+	traffic  map[string]router.Bytes
 	siteTest bool // see sitetest.go
 }
 
@@ -272,26 +274,37 @@ func (s *sample) networkTable(mac, wanMAC string) []map[string]any {
 	return t
 }
 
-func (s *sample) macTable() []map[string]any {
-	t := []map[string]any{}
-	// A Wi-Fi client belongs to the access point, not to the LAN port.
+// carries gives the counters of a link that has the traffic of some clients. The
+// router sends (tx) what the clients download.
+func carries(b router.Bytes) router.Counters {
+	return router.Counters{TxBytes: b.Down, RxBytes: b.Up}
+}
+
+// onWiFi says which devices the access point reports.
+func (s *sample) onWiFi() map[string]bool {
 	wifi := map[string]bool{}
 	for _, v := range s.wifi {
 		for _, c := range v.Stations {
 			wifi[c.MAC] = true
 		}
 	}
+	return wifi
+}
+
+// macTable lists the devices behind the LAN port. The controller takes the
+// internet traffic of all clients from here, also of those on Wi-Fi. Here "rx" is
+// what the client downloads.
+func (s *sample) macTable() []map[string]any {
+	t := []map[string]any{}
 	for _, c := range s.clients {
-		if wifi[c.MAC] {
-			continue
-		}
 		vlan := 1
 		if id, ok := strings.CutPrefix(c.Device, "br-"+plan.Prefix); ok {
 			vlan, _ = strconv.Atoi(id)
 		}
+		b := s.traffic[c.IP]
 		t = append(t, map[string]any{
 			"mac": c.MAC, "ip": c.IP, "hostname": c.Name, "vlan": vlan, "age": 0,
-			"static": false, "uptime": 0,
+			"static": false, "uptime": 0, "rx_bytes": b.Down, "tx_bytes": b.Up,
 		})
 	}
 	return t

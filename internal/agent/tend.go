@@ -104,6 +104,7 @@ func (a *Agent) tendWiFi(s *sample) {
 			a.run.on[n.Section] = v != "1"
 		}
 	}
+	router.JoinKeyVLANs()
 	a.run.schedules()
 	a.run.weakClients(s.wifi)
 	a.run.speeds(s.wifi)

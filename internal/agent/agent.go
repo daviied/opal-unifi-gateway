@@ -68,6 +68,7 @@ type Agent struct {
 	client     *http.Client
 	commands   []json.RawMessage // see sitetest.go
 	meter      router.Meter
+	traffic    router.Traffic
 	learner    portLearner
 	mac        string
 	last       *sample
@@ -283,6 +284,13 @@ func (a *Agent) read(wifi, ports bool, want map[string]string) *sample {
 	if wifi {
 		s.wifi = router.WiFi(seen)
 	}
+	var local []netip.Prefix
+	for _, n := range nets {
+		if n.Addr.IsValid() && (n.Name == "lan" || strings.HasPrefix(n.Name, plan.Prefix)) {
+			local = append(local, n.Addr.Masked())
+		}
+	}
+	s.traffic = a.traffic.Read(local)
 	s.wired = a.learner.place(s.at, s.ports, seen, s.clients)
 	return s
 }
@@ -706,7 +714,7 @@ func (a *Agent) refreshWiFi() {
 	same := len(owned(kindWiFi)) == len(p.Sections)
 	for _, s := range p.Sections {
 		for _, o := range s.Opts {
-			if o[0] == "network" || o[0] == "ssid" {
+			if o[0] == "network" || o[0] == "ssid" || o[0] == "wpa_psk_file" {
 				v, _ := uciGet("wireless." + s.Name + "." + o[0])
 				same = same && v == o[1]
 			}

@@ -54,6 +54,8 @@ The access point and the switch each use a second address of the LAN, so that Un
 
 In the UniFi topology, the devices with a cable are on ports 1 and 2. The access point is below the gateway, and the Wi-Fi devices are below the access point. The switch of the Opal does not tell which device is on which port. If both ports are in use, the Opal learns it when you disconnect one cable for 30 seconds. Before that, the port of a device can be wrong.
 
+The topology can show the internet traffic of each client (**Show Internet Traffic**). It needs **Traffic Identification** in UniFi. The numbers come from the connection table of the router, for IPv4.
+
 A port shows as active in UniFi when a cable with a device is connected. The Opal page shows the same state. To see what the switch reports while you move a cable, run `opal-unifi ports` on the Opal.
 
 You can set the native network, the tagged networks, and turn a port off. An "off" port has no traffic, but its light can stay on. Speed, isolation and storm control are not possible.
@@ -137,6 +139,7 @@ These settings are tested with a simulated radio. The Wi-Fi software of the Opal
 | Speed limit for each client | Needs `tc` and `kmod-sched`. Not tested on a real Opal. |
 | Lights on or off, Locate, static address | Yes |
 | WPA3, WPA2/WPA3 | If the Wi-Fi software of the Opal has it. If not, WPA2/WPA3 networks use WPA2. Not tested on a real Opal. |
+| Private pre-shared keys | Each password can have its own network (VLAN), if the Wi-Fi software of the Opal can do it. If not, only the passwords for the network of the Wi-Fi itself operate, and the Opal page tells you. The network is WPA2. Not tested on a real Opal. |
 | Band steering, Hotspot 2.0, mesh, a VLAN from RADIUS | No |
 
 The Opal page shows each UniFi setting that the Opal cannot apply. The program does not change an unknown firewall rule into a wider one. It does not apply that rule.

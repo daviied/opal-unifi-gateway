@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -405,6 +406,11 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 	if l.kind == kindPorts {
 		load(activeFile(kindGateway), &act)
 	}
+	if l == a.ap {
+		if err := writeKeyFiles(p.Files); err != nil {
+			return fail(err)
+		}
+	}
 	if err := batch(l.kind, p.Batch(owned(l.kind))+wildcards(act.Wild, p.Wild)); err != nil {
 		return fail(err)
 	}
@@ -475,7 +481,33 @@ func Restore(kind string) error {
 		dropTunnels(nil)
 		dropPolicy(nil)
 	}
-	return reload(kind, false)
+	err := reload(kind, false)
+	if kind == kindWiFi {
+		dropKeyFiles("")
+	}
+	return err
+}
+
+// writeKeyFiles writes the password files for hostapd. It keeps those that the
+// router uses now, because a change that does not operate goes back to them.
+func writeKeyFiles(files map[string]string) error {
+	used, _ := router.Run("uci", "show", "wireless")
+	dropKeyFiles(used)
+	for n, text := range files {
+		if err := os.WriteFile(path(n), []byte(text), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func dropKeyFiles(used string) {
+	l, _ := filepath.Glob(path(plan.KeyFilePrefix + "*"))
+	for _, f := range l {
+		if !strings.Contains(used, filepath.Base(f)) {
+			os.Remove(f)
+		}
+	}
 }
 
 // RestoreAll is for the removal of the program.

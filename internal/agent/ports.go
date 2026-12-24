@@ -122,10 +122,13 @@ func (s *sample) fillPorts(m map[string]any, gwMAC string) {
 		"loadavg_1": s.load.Load1, "loadavg_5": s.load.Load5, "loadavg_15": s.load.Load15,
 	}
 	m["gateway_mac"], m["gateway_ip"] = gwMAC, ipOf(s.lan)
+	wifi := s.onWiFi()
 	var table []map[string]any
+	var sum router.Bytes
 	for i := 1; i <= portsUplink; i++ {
 		var p router.Port
 		macs := []map[string]any{}
+		var b router.Bytes
 		switch {
 		case i == portsUplink:
 			p = router.Port{Up: true, Speed: 1000, FullDuplex: true}
@@ -133,22 +136,32 @@ func (s *sample) fillPorts(m map[string]any, gwMAC string) {
 		case i <= len(s.ports):
 			p = s.ports[i-1]
 			for _, e := range s.macTable() {
-				if k, ok := s.wired[e["mac"].(string)]; ok && k == i-1 {
+				// A Wi-Fi client belongs to the access point, not to a LAN port.
+				mac := e["mac"].(string)
+				if k, ok := s.wired[mac]; ok && k == i-1 && !wifi[mac] {
 					macs = append(macs, e)
+					b = b.Add(s.traffic[e["ip"].(string)])
+					delete(e, "rx_bytes")
+					delete(e, "tx_bytes")
 				}
 			}
 		}
-		table = append(table, map[string]any{
+		sum = sum.Add(b)
+		c := carries(b)
+		if i == portsUplink {
+			c = carries(router.Bytes{Down: sum.Up, Up: sum.Down})
+		}
+		table = append(table, counters(map[string]any{
 			"ifname": fmt.Sprintf("eth%d", i-1), "name": fmt.Sprintf("Port %d", i), "port_idx": i, "media": "GE",
 			"port_poe": false, "enable": true, "up": p.Up, "speed": p.Speed, "full_duplex": p.FullDuplex,
 			"is_uplink": i == portsUplink, "op_mode": "switch", "stp_state": "forwarding", "mac_table": macs,
-		})
+		}, c))
 	}
 	m["port_table"] = table
 	m["if_table"] = []map[string]any{counters(map[string]any{
 		"name": "eth0", "ip": s.address(kindPorts), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
 		"speed": 1000, "full_duplex": true, "num_port": portsUplink, "time_delta": 10.0,
-	}, router.Counters{})}
+	}, carries(router.Bytes{Down: sum.Up, Up: sum.Down}))}
 	m["uplink"] = "eth0"
 }
 
