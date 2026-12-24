@@ -16,12 +16,13 @@ UniFi has no "Opal" model, so the program uses the names of similar devices.
 
 ## Install
 
-1. Download `opal-unifi_<version>.ipk` from **Releases**. Before the first release, get it from **Actions** > last run > **Artifacts**.
-2. Copy it to the Opal and install it:
+1. Connect to the Opal: `ssh root@192.168.8.1`
+2. Download and install the package. This needs a public repository:
    ```sh
-   scp -O opal-unifi_0.1.0.ipk root@192.168.8.1:/tmp/
-   ssh root@192.168.8.1 opkg install /tmp/opal-unifi_0.1.0.ipk
+   curl -fL -o /tmp/opal-unifi.ipk https://github.com/daviied/opal-unifi-gateway/releases/latest/download/opal-unifi.ipk
+   opkg install /tmp/opal-unifi.ipk
    ```
+   You can also download the file on a computer and copy it: `scp -O opal-unifi.ipk root@192.168.8.1:/tmp/`
 3. Open `http://192.168.8.1:8089`. Log in with the router password.
 
 The package uses approximately 10 MB of flash.
