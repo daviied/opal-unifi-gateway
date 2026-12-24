@@ -13,7 +13,7 @@ h1{font-size:22px;margin:0 0 16px}h2{font-size:16px;margin:0 0 8px}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 label{display:block;font-weight:600}
-input[type=text],input[type=password]{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:4px 0 12px}
+input[type=text],input[type=password],select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:4px 0 12px}
 .sw{display:flex;gap:12px;align-items:flex-start;margin:12px 0}.sw input{width:20px;height:20px;margin:3px 0 0;flex:none;accent-color:var(--acc)}
 .dim,.sw span{color:var(--dim);font-weight:400;font-size:14px;display:block}
 button{font:inherit;font-weight:600;border:1px solid var(--acc);background:var(--acc);color:var(--card);border-radius:8px;padding:10px 16px;cursor:pointer}
@@ -33,9 +33,11 @@ p{margin:0 0 12px}
 <section><p id="state" role="status"></p><p id="help" class="dim"></p><p id="aerr" class="bad" role="alert"></p>
 <button id="retry" class="alt" hidden>Try again</button>
 <button id="pkg" class="alt" hidden></button>
-<dl><dt>LAN address</dt><dd id="lan"></dd><dt>Internet</dt><dd id="wan"></dd><dt>Clients</dt><dd id="clients"></dd><dt class="lp">LAN port 1</dt><dd class="lp"></dd><dt class="lp">LAN port 2</dt><dd class="lp"></dd><dt>MAC address</dt><dd id="mac"></dd></dl></section>
+<dl><dt>LAN address</dt><dd id="lan"></dd><dt>Internet</dt><dd id="wan"></dd><dt>UniFi link</dt><dd id="via"></dd><dt>Clients</dt><dd id="clients"></dd><dt class="lp">LAN port 1</dt><dd class="lp"></dd><dt class="lp">LAN port 2</dt><dd class="lp"></dd><dt>MAC address</dt><dd id="mac"></dd></dl></section>
 <form id="set"><section><h2>Settings</h2>
 <label for="ctl">UniFi controller address</label><input id="ctl" type="text" placeholder="192.168.8.50" autocapitalize="off" spellcheck="false" required>
+<label for="route">Connection to UniFi</label><select id="route"><option value="auto">Automatic</option><option value="vpn">VPN client of the router</option><option value="wan">Internet (WAN), not the VPN</option></select>
+<p class="dim">Select VPN if your UniFi server is at the other end of a VPN client from the GL.iNet page. This is only for the link to UniFi, not for your devices.</p>
 <label class="sw"><input id="control" type="checkbox"><div>Let UniFi control this router<span>UniFi sets the LAN address, VLANs, DHCP, DNS records, firewall, port forwards and routes. If this is off, UniFi only shows the router.</span></div></label>
 <label class="sw"><input id="wifi" type="checkbox"><div>Let UniFi control the Wi-Fi<span>The Opal shows as a second device, an AP-AC-Lite. Adopt it too. UniFi Wi-Fi networks then replace the ones from the GL.iNet page. A repeater connection stays.</span></div></label>
 <label class="sw"><input id="ports" type="checkbox"><div>Let UniFi control the LAN ports<span>The two LAN ports show as ports 1 and 2 of a USW Flex Mini. Adopt it too. If the Opal shows as a Gateway Max, they are ports 1 and 2 of the gateway, and there is no Flex Mini. This needs UniFi control of the router. The WAN port does not change.</span></div></label>
@@ -74,9 +76,9 @@ function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.setti
  $('aerr').textContent=g.apply_error;$('wsec').hidden=!c.wifi;put('wstate','whelp',word(w,'AP-AC-Lite','UniFi controls the Wi-Fi.'));$('werr').textContent=w.apply_error;
  $('nsec').hidden=!c.ports||s.model=='Gateway Max';put('nstate','nhelp',word(n,'USW Flex Mini',c.control?'UniFi controls the LAN ports.':'Turn on UniFi control of the router. Then the port settings start.'));$('nerr').textContent=n.apply_error;
  $('retry').hidden=!((g.apply_error&&c.control)||(w.apply_error&&c.wifi)||(n.apply_error&&c.ports&&c.control));
- $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('mac').textContent=s.mac||'–';
+ $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('via').textContent=s.via||'–';$('mac').textContent=s.mac||'–';
  const lp=s.lan_ports||[];document.querySelectorAll('.lp').forEach((e,i)=>{const p=lp[i>>1];e.hidden=!p;if(p&&i%2)e.textContent=p.up?'Connected'+(p.speed?', '+p.speed+' Mbit/s':''):'Not connected'});
- if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports;$('multi').checked=c.multi_wan;$('vpnin').checked=c.vpn_in}
+ if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('route').value=c.route;$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports;$('multi').checked=c.multi_wan;$('vpnin').checked=c.vpn_in}
  $('remove').hidden=!s.remove;$('remove').textContent='In UniFi, remove the '+s.model+'. It then shows again as a '+(c.multi_wan?'Gateway Max':'Gateway Lite')+'. Adopt it. The network continues to operate.';
  const pk=s.packages||[];$('pkg').hidden=!pk.length;$('pkg').textContent='Install the missing packages: '+pk.join(', ');
  const sum=(g.summary||[]).concat(c.ports&&n.summary||[],c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.ports&&n.skipped||[],c.wifi&&w.skipped||[]);
@@ -92,7 +94,7 @@ $('set').oninput=()=>dirty=true;
 $('set').onsubmit=e=>{e.preventDefault();
  if($('control').checked&&cur&&!cur.settings.control){const l=(cur.gateway.summary||[]).find(x=>x.startsWith('LAN address'));
   if(!confirm('UniFi will now control this router.\n'+(l?l+' (now '+cur.lan+').\n':'')+'Wi-Fi and cable clients can disconnect for a short time. Continue?'))return}
- act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('multi').checked,vpn_in:$('vpnin').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
+ act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,route:$('route').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('multi').checked,vpn_in:$('vpnin').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
 let chk=false;
 $('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
 $('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent=cur.gateway.trial||cur.wifi.trial||cur.ports.trial?'Waiting for the current change…':'Downloading…';draw(await api('update/install',{}))});

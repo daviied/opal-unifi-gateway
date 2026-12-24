@@ -80,6 +80,7 @@ type Settings struct {
 	SiteTest   bool   `json:"site_test"` // see sitetest.go
 	MultiWAN   bool   `json:"multi_wan"` // see wans.go
 	VPNIn      bool   `json:"vpn_in"`
+	Route      string `json:"route"` // to the controller: RouteAuto, RouteVPN or RouteWAN
 }
 
 func uciGet(key string) (string, bool) {
@@ -89,7 +90,11 @@ func uciGet(key string) (string, bool) {
 
 func LoadSettings() Settings {
 	get := func(k string) string { v, _ := uciGet("opal-unifi.main." + k); return v }
-	return Settings{Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1", Ports: get("ports") == "1", AutoUpdate: get("auto_update") == "1", SiteTest: get("site_test") == "1", MultiWAN: get("multi_wan") == "1", VPNIn: get("vpn_in") == "1"}
+	route := get("route")
+	if route != RouteVPN && route != RouteWAN {
+		route = RouteAuto
+	}
+	return Settings{Route: route, Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1", Ports: get("ports") == "1", AutoUpdate: get("auto_update") == "1", SiteTest: get("site_test") == "1", MultiWAN: get("multi_wan") == "1", VPNIn: get("vpn_in") == "1"}
 }
 
 func (s Settings) Save() error {
@@ -101,6 +106,11 @@ func (s Settings) Save() error {
 	}
 	if strings.ContainsAny(s.Controller, "'\n\r") {
 		return errors.New("the controller address is not valid")
+	}
+	switch s.Route {
+	case RouteAuto, RouteVPN, RouteWAN:
+	default:
+		return errors.New("the connection to UniFi is not valid")
 	}
 	if _, err := os.Stat("/etc/config/opal-unifi"); err != nil {
 		if err := os.WriteFile("/etc/config/opal-unifi", nil, 0o600); err != nil {
@@ -115,6 +125,7 @@ func (s Settings) Save() error {
 		"'\nset opal-unifi.main.site_test='"+b(s.SiteTest)+
 		"'\nset opal-unifi.main.multi_wan='"+b(s.MultiWAN)+
 		"'\nset opal-unifi.main.vpn_in='"+b(s.VPNIn)+
+		"'\nset opal-unifi.main.route='"+s.Route+
 		"'\ncommit opal-unifi\n", "uci", "batch")
 	return err
 }

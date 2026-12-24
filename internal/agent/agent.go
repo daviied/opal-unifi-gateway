@@ -84,6 +84,8 @@ type Agent struct {
 	wanDevs    string
 	vpns       []string // see tendVPN
 	vpnUp      time.Time
+	server     netip.Addr // the controller
+	via        string     // how its traffic goes, for the page
 	wake       chan struct{}
 	rebooting  bool
 	installing bool
@@ -219,6 +221,9 @@ func (a *Agent) start(l *link) error {
 	u, err := resolve(a.settings.Controller)
 	if err != nil {
 		return err
+	}
+	if p, err := url.Parse(u); err == nil {
+		a.server, _ = netip.ParseAddr(p.Hostname())
 	}
 	var st inform.SessionState
 	load(l.state, &st)
@@ -862,19 +867,27 @@ func (a *Agent) Configure(s Settings) error {
 		return err
 	}
 	s.Controller = u
+	if s.Route == "" {
+		s.Route = RouteAuto
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.trial != nil {
+	old := a.settings
+	// The way to the controller can be what the change waits for.
+	same := s
+	same.Route = old.Route
+	if a.trial != nil && same != old {
 		return errBusy
 	}
-	old := a.settings
 	if err := s.Save(); err != nil {
 		return err
 	}
 	a.settings = s
 	defer a.poke()
-	if old.Controller != s.Controller {
+	if old.Controller != s.Controller || old.Route != s.Route {
 		leaveVPN()
+	}
+	if old.Controller != s.Controller {
 		a.gw.session, a.ap.session, a.sw.session = nil, nil, nil
 	}
 	if old.WiFi && !s.WiFi {
@@ -1005,9 +1018,11 @@ type Status struct {
 	WiFi     LinkStatus `json:"wifi"`
 	Ports    LinkStatus `json:"ports"`
 	MAC      string     `json:"mac"`
-	LAN      string     `json:"lan"`
-	WAN      string     `json:"wan"`
-	WANName  string     `json:"wan_name"`
+	// Via is the way of the traffic to the controller.
+	Via     string `json:"via"`
+	LAN     string `json:"lan"`
+	WAN     string `json:"wan"`
+	WANName string `json:"wan_name"`
 	// Model is the name that the gateway has in UniFi now.
 	Model string `json:"model"`
 	// Remove is true if the user must remove the gateway in UniFi to get the
@@ -1029,7 +1044,7 @@ func (a *Agent) Status() Status {
 			Error: l.lastError, ApplyError: l.applyError, Trial: a.trial != nil && a.trial.Kind == l.kind,
 			Summary: l.summary, Skipped: l.skipped}
 	}
-	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
+	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac, Via: a.via}
 	s.Packages = a.missing() // after the plans above
 	s.Model = "Gateway Lite"
 	if a.multi {

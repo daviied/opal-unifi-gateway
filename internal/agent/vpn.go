@@ -3,7 +3,6 @@ package agent
 import (
 	"log"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -42,13 +41,21 @@ func (a *Agent) tendVPN(s *sample) {
 			up = append(up, n.Name)
 		}
 	}
+	forced := a.settings.Route == RouteVPN || a.settings.Route == RouteWAN
+	if forced && a.server.Is4() {
+		a.force(s)
+	}
+	defer func() { a.via = a.way(s) }()
 	if a.gw.connected {
 		if a.trial == nil || len(up) > 0 {
 			a.vpns = up
 		}
 		return
 	}
-	if a.gw.lastError != "" && a.enterVPN(s) {
+	if a.settings.Route == RouteWAN {
+		return
+	}
+	if !forced && a.gw.lastError != "" && a.enterVPN(s) {
 		a.vpnUp = time.Now()
 		return
 	}
@@ -83,14 +90,126 @@ const (
 	ownTable = "231" // the small "ip" program has no numbers above 1023
 )
 
+// The ways to the controller that the user can select.
+const (
+	RouteAuto = "auto" // the router decides, and enterVPN helps
+	RouteVPN  = "vpn"
+	RouteWAN  = "wan"
+)
+
+// choice gives the end of the "ip route" command for the way that the user
+// selected. It is nil if there is no such connection now.
+func choice(route string, to netip.Addr, nets []router.Net, wan router.Net, permits func(dev string) bool) []string {
+	if route == RouteVPN {
+		for _, n := range nets {
+			if n.VPNClient() && n.Up && n.Device != "" && permits(n.Device) {
+				return []string{"dev", n.Device}
+			}
+		}
+		return nil
+	}
+	for _, n := range nets {
+		if !n.VPN() && n.Up && n.Addr.IsValid() && n.Addr.Bits() > 0 && n.Addr.Masked().Contains(to) && n.Name != "loopback" {
+			return []string{"dev", n.Device} // no other router between
+		}
+	}
+	if !wan.Up || wan.Device == "" {
+		return nil
+	}
+	if gw, err := netip.ParseAddr(wan.Gateway); err == nil && !gw.IsUnspecified() {
+		return []string{"via", wan.Gateway, "dev", wan.Device}
+	}
+	return []string{"dev", wan.Device}
+}
+
+func permits(to netip.Addr) func(string) bool {
+	return func(dev string) bool {
+		ips, err := router.Run("wg", "show", dev, "allowed-ips")
+		return err != nil || allows(ips, to)
+	}
+}
+
+// force sends the traffic to the controller on the way that the user selected,
+// and on no other one.
+func (a *Agent) force(s *sample) {
+	way := choice(a.settings.Route, a.server, s.nets, s.wan, permits(a.server))
+	rules, err := router.Run("ip", "rule", "show")
+	if err != nil {
+		return
+	}
+	have, _ := router.Run("ip", "route", "show", "table", ownTable)
+	host, block := "", false
+	for _, l := range strings.Split(have, "\n") {
+		if strings.HasPrefix(l, "unreachable") {
+			block = true
+		} else if l != "" {
+			host = l
+		}
+	}
+	ruled := slices.ContainsFunc(strings.Split(rules, "\n"), func(l string) bool { return ownRule(l) == a.server.String() })
+	if ruled && block && sameWay(host, way) {
+		return
+	}
+	leaveVPN()
+	run := func(args ...string) {
+		if _, err := router.Run("ip", args...); err != nil {
+			log.Print(err)
+		}
+	}
+	run("route", "replace", "unreachable", "default", "metric", "4000", "table", ownTable)
+	if way != nil {
+		run(append(append([]string{"route", "replace", a.server.String() + "/32"}, way...), "table", ownTable)...)
+	}
+	run("rule", "add", "pref", ownPref, "iif", "lo", "to", a.server.String(), "table", ownTable)
+	log.Printf("traffic to the controller: %s %v", a.settings.Route, way)
+}
+
+// sameWay compares a line of "ip route show" with the end of a command.
+func sameWay(line string, way []string) bool {
+	after := func(l []string, k string) string {
+		if i := slices.Index(l, k); i >= 0 && i+1 < len(l) {
+			return l[i+1]
+		}
+		return ""
+	}
+	f := strings.Fields(line)
+	return after(f, "dev") == after(way, "dev") && after(f, "via") == after(way, "via")
+}
+
+// way tells the user how the traffic to the controller goes.
+func (a *Agent) way(s *sample) string {
+	if !a.server.Is4() {
+		return ""
+	}
+	out, err := router.Run("ip", "route", "get", a.server.String())
+	dev, _ := routeOf(out)
+	if err != nil || dev == "" {
+		if a.settings.Route != RouteVPN {
+			return "No connection"
+		}
+		if slices.ContainsFunc(s.nets, func(n router.Net) bool { return n.VPNClient() && n.Up }) {
+			return "The allowed IPs of the VPN client do not contain the controller"
+		}
+		return "The VPN client is off"
+	}
+	for _, n := range s.nets {
+		switch {
+		case n.Device != dev:
+		case n.VPN():
+			return "VPN (" + n.Name + ")"
+		case n.Name == s.wan.Name:
+			return "Internet (" + n.Name + ")"
+		default:
+			return "Local network (" + n.Name + ")"
+		}
+	}
+	return dev
+}
+
 // enterVPN makes this rule if it is necessary, and says if it made it.
 func (a *Agent) enterVPN(s *sample) bool {
-	u, err := url.Parse(a.settings.Controller)
-	if err != nil {
-		return false
-	}
-	to, err := netip.ParseAddr(u.Hostname())
-	if err != nil || !to.Is4() || !to.IsPrivate() {
+	to := a.server
+	if !to.Is4() || !to.IsPrivate() {
 		return false
 	}
 	out, err := router.Run("ip", "route", "get", to.String())
@@ -105,7 +224,7 @@ func (a *Agent) enterVPN(s *sample) bool {
 		if !n.VPNClient() || !n.Up || n.Device == "" || n.Device == now {
 			continue
 		}
-		if ips, err := router.Run("wg", "show", n.Device, "allowed-ips"); err == nil && !allows(ips, to) {
+		if !permits(to)(n.Device) {
 			continue
 		}
 		leaveVPN()
@@ -128,17 +247,27 @@ func (a *Agent) enterVPN(s *sample) bool {
 func leaveVPN() {
 	out, _ := router.Run("ip", "rule", "show")
 	for _, l := range strings.Split(out, "\n") {
-		f := strings.Fields(l)
-		i := slices.Index(f, "to")
-		if i < 0 || i+1 >= len(f) || f[0] != ownPref+":" || f[len(f)-1] != ownTable {
+		to := ownRule(l)
+		if to == "" {
 			continue
 		}
-		if _, err := router.Run("ip", "rule", "del", "pref", ownPref, "iif", "lo", "to", f[i+1], "table", ownTable); err != nil {
+		if _, err := router.Run("ip", "rule", "del", "pref", ownPref, "iif", "lo", "to", to, "table", ownTable); err != nil {
 			log.Print(err)
 			return
 		}
 	}
 	router.Run("ip", "route", "flush", "table", ownTable)
+}
+
+// ownRule gives the address in a line of "ip rule show", if the rule is from
+// this program.
+func ownRule(l string) string {
+	f := strings.Fields(l)
+	i := slices.Index(f, "to")
+	if i < 0 || i+1 >= len(f) || f[0] != ownPref+":" || f[len(f)-1] != ownTable {
+		return ""
+	}
+	return f[i+1]
 }
 
 // routeOf reads "ip route get": the device, and if there is no other router
