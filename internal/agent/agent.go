@@ -70,6 +70,8 @@ type Agent struct {
 	mac       string
 	last      *sample
 	trial     *Trial
+	run       *wifiRun
+	leds      router.LEDs
 	history   []bool
 	wake      chan struct{}
 	rebooting bool
@@ -154,6 +156,7 @@ func New() (*Agent, error) {
 		ap:       &link{kind: kindWiFi, state: "state-ap.json", active: "active-ap.json"},
 		sw:       &link{kind: kindPorts, state: "state-ports.json", active: "active-ports.json"},
 	}
+	a.leds = loadLEDs()
 	var t Trial
 	if load("trial.json", &t) {
 		log.Print("the router stopped during a trial")
@@ -230,7 +233,7 @@ func (a *Agent) start(l *link) error {
 	return nil
 }
 
-func (a *Agent) read(wifi, ports bool) *sample {
+func (a *Agent) read(wifi, ports bool, want map[string]string) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -270,7 +273,7 @@ func (a *Agent) read(wifi, ports bool) *sample {
 	if ports {
 		kinds = append(kinds, kindPorts)
 	}
-	s.addrs = addresses(s, kinds)
+	s.addrs = addresses(s, kinds, want)
 	s.ports, s.portsKnown = lanPorts(s.lanC)
 	seen := bridges(devs)
 	if wifi {
@@ -335,8 +338,13 @@ func (a *Agent) Run(ctx context.Context) {
 	for {
 		a.mu.Lock()
 		wifi, ports := a.settings.WiFi, a.settings.Ports
+		want := map[string]string{}
+		for _, l := range []*link{a.ap, a.sw} {
+			_, raw := l.current()
+			want[l.kind] = staticIP(raw)
+		}
 		a.mu.Unlock()
-		s := a.read(wifi, ports)
+		s := a.read(wifi, ports, want)
 		a.mu.Lock()
 		if a.settings.WiFi && a.ap.session != nil && a.ap.session.Adopted() {
 			s.apMAC = otherMAC(a.mac, 0x40)
@@ -352,6 +360,7 @@ func (a *Agent) Run(ctx context.Context) {
 		}
 		a.mu.Unlock()
 		a.checkFirewall()
+		a.tendWiFi(s)
 		wait := interval
 		for _, l := range ls {
 			if d := a.step(ctx, l); d > 0 {
@@ -464,6 +473,7 @@ func (a *Agent) exchange(ctx context.Context, s *inform.Session) ([]inform.Effec
 	if err != nil {
 		return nil, 0, fmt.Errorf("decode the controller reply: %w", err)
 	}
+	kick(p.Payload)
 	return s.Apply(time.Now(), p.Payload), 200, nil
 }
 
@@ -488,6 +498,12 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 		}
 	case inform.EffectUpgraded:
 		log.Printf("%s: the controller asked for firmware %s, which is not possible on this router", l.kind, e.Text)
+	case inform.EffectMgmtCfg:
+		if l == a.ap {
+			a.setLED(e.Text)
+		}
+	case inform.EffectLocate:
+		a.locate(e.Text == "on")
 	case inform.EffectBlockedSTA:
 		if l == a.gw && a.settings.Control {
 			log.Printf("blocked clients: %q", e.Text)
@@ -498,6 +514,9 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 	case inform.EffectStateSaveFailed, inform.EffectDecodeError:
 		log.Printf("%s: %s", l.kind, e.Text)
 	case inform.EffectUnknownCmd:
+		if e.Text == "kick-sta" { // see kick
+			return
+		}
 		log.Printf("%s: the controller sent the command %q, which is not supported", l.kind, e.Text)
 	}
 }
@@ -549,6 +568,8 @@ func (a *Agent) plan(l *link, raw string) (*plan.Plan, error) {
 		if err != nil {
 			return nil, err
 		}
+		ver, _ := l.current()
+		f.Basic = basicOnly(ver)
 		return plan.BuildWiFi(c, f)
 	}
 	if l == a.sw {
@@ -603,8 +624,11 @@ func (a *Agent) checkTrial(l *link, good bool) {
 	t := a.trial
 	// The services restart in the background, so an early answer from the
 	// controller can still use the old settings.
+	var missing []string
 	if good && time.Since(t.begun) > settleTime {
-		t.good++
+		if missing = notOnAir(t.ssids, a.last); len(missing) == 0 {
+			t.good++
+		}
 	}
 	switch {
 	case t.good >= 2:
@@ -619,6 +643,23 @@ func (a *Agent) checkTrial(l *link, good bool) {
 		}
 	case time.Since(t.begun) > trialTime:
 		a.trial, l.badCfg = nil, t.CfgVersion
+		if len(missing) > 0 {
+			log.Printf("%s: these networks are not on the air: %q", l.kind, missing)
+			l.applyError = "The Wi-Fi did not start with the new settings, so the old settings are back."
+			if a.run != nil && a.run.Extended {
+				// Try again without the settings that the driver can refuse.
+				l.badCfg = ""
+				setBasic(t.CfgVersion)
+			}
+			if err := rollback(*t); err != nil {
+				log.Print(err)
+			}
+			a.run = nil
+			return
+		}
+		if l == a.ap {
+			a.run = nil
+		}
 		l.applyError = "The Opal could not reach UniFi with the new settings, so the old settings are back."
 		if err := rollback(*t); err != nil {
 			l.applyError += " " + err.Error()
@@ -683,6 +724,9 @@ func (a *Agent) Configure(s Settings) error {
 			return err
 		}
 		a.ap.session, a.ap.summary, a.ap.skipped, a.ap.applyError = nil, nil, nil, ""
+		a.setRun(nil)
+		a.leds.Enable(true)
+		os.Remove(path(ledFile))
 	}
 	if old.Control && !s.Control {
 		a.gw.badCfg, a.gw.applyError, a.sw.badCfg, a.sw.applyError = "", "", "", ""
@@ -725,7 +769,7 @@ func (l *link) runs(ver string) bool {
 		return false
 	}
 	// The plan of the gateway includes the LAN ports.
-	return l.kind != kindGateway || act.Plan == planVersion
+	return l.kind == kindPorts || act.Plan == planOf(l.kind)
 }
 
 func (a *Agent) previewCurrent(l *link) {

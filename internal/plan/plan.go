@@ -51,6 +51,8 @@ type Plan struct {
 	// UniFi asked for that the Opal cannot do.
 	Summary []string
 	Skipped []string
+	// WiFi is only for the access point.
+	WiFi *WiFiRun
 }
 
 // Facts are the current settings of the router that the plan depends on.

@@ -86,11 +86,30 @@ For hotel or phone internet, set the repeater or USB connection on the GL.iNet p
 | Firewall rules, groups, blocked clients | Yes, IPv4 only |
 | Port forwards, static routes, DNS records | Yes |
 | LAN port networks (VLAN), port off | Settings tested with a simulated switch. Not tested on a real Opal. |
-| Wi-Fi names, passwords, WPA2/WPA3, VLAN, channel | Settings tested. Radio not tested. |
+| Wi-Fi | See the next table |
 | Internet (WAN) settings | Optional, off by default. PPPoE is not tested live. |
 | Restart from UniFi | Yes |
 | VPN, IDS/IPS, traffic identification, QoS, speed test, guest portal, IPv6 rules | No |
 | Firmware update from UniFi | No. Use the GL.iNet page. |
+
+### Access point
+
+These settings are tested with a simulated radio. The Wi-Fi software of the Opal can refuse some of them. If the Wi-Fi does not start, the program applies only the basic settings and tells you on the Opal page.
+
+| Setting | Result |
+| --- | --- |
+| Name, password (WPA2), hidden name, VLAN, client isolation | Yes |
+| Channel, channel width, transmit power | Yes. A repeater connection keeps its own channel. |
+| Schedule, MAC address filter, maximum number of clients | Yes |
+| Minimum signal (RSSI), "Reconnect" for a client | Yes |
+| Minimum data rate, DTIM, U-APSD, group rekey | Yes |
+| Fast roaming (802.11r), 802.11k, BSS transition, PMF | If the Wi-Fi software of the Opal has them |
+| Multicast enhancement, proxy ARP | If the Wi-Fi software of the Opal has them |
+| RADIUS login (WPA2 Enterprise) | If the Opal has the full hostapd |
+| Speed limit for each client | Needs the packages `tc` and `kmod-sched` |
+| Lights on or off, Locate, static address | Yes |
+| WPA3 | No. UniFi does not offer it for this access point model. |
+| Band steering, Hotspot 2.0, mesh, a VLAN from RADIUS | No |
 
 The Opal page shows each UniFi setting that the Opal cannot apply. The program does not change an unknown firewall rule into a wider one. It does not apply that rule.
 

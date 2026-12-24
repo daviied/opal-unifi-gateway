@@ -48,6 +48,18 @@ type Active struct {
 //	1: the VLAN numbers of a switch without "vid"
 const planVersion = 1
 
+// wifiPlanVersion is the same for the access point.
+//
+//	2: all Wi-Fi settings, not only the name and the password
+const wifiPlanVersion = 2
+
+func planOf(kind string) int {
+	if kind == kindWiFi {
+		return wifiPlanVersion
+	}
+	return planVersion
+}
+
 // Trial is a change that is not confirmed yet. The file stays on flash, so a
 // power loss during the trial also puts the old settings back.
 type Trial struct {
@@ -56,6 +68,8 @@ type Trial struct {
 	HadActive  bool   `json:"had_active"`
 	begun      time.Time
 	good       int
+	// ssids are the Wi-Fi networks that must be on the air.
+	ssids []string
 }
 
 // Facts reads the settings that a plan depends on.
@@ -146,6 +160,31 @@ func owned(kind string) []string {
 	return out
 }
 
+// listOption has the options that are lists.
+var listOption = map[string]bool{"dhcp_option": true, "dns": true, "basic_rate": true, "supported_rates": true, "server": true}
+
+// release adds the first values of the options that UniFi changed before, but
+// does not control now.
+func release(kind string, p *plan.Plan) error {
+	base := map[string]plan.Option{}
+	load("original.json", &base)
+	uses := map[string]bool{}
+	for _, o := range p.Options {
+		uses[o.Key] = true
+	}
+	var free []plan.Option
+	for k, o := range base {
+		pkg, _, _ := strings.Cut(k, ".")
+		if !uses[k] && slices.Contains(packages[kind], pkg) {
+			free = append(free, o)
+			delete(base, k)
+		}
+	}
+	slices.SortFunc(free, func(a, b plan.Option) int { return strings.Compare(a.Key, b.Key) })
+	p.Options = append(free, p.Options...)
+	return save("original.json", base)
+}
+
 // remember keeps the first value of each option that the plan changes.
 func remember(opts []plan.Option) error {
 	base := map[string]plan.Option{}
@@ -159,7 +198,7 @@ func remember(opts []plan.Option) error {
 		switch list = strings.TrimRight(list, "\n"); {
 		case err != nil:
 			old.Del = true
-		case strings.HasSuffix(o.Key, ".dhcp_option") || strings.HasSuffix(o.Key, ".dns"):
+		case listOption[o.Key[strings.LastIndex(o.Key, ".")+1:]]:
 			old.List = strings.Split(list, "\n")
 		default:
 			old.Value = list
@@ -233,9 +272,11 @@ func backup(kind string) error {
 			return err
 		}
 	}
-	f := activeFile(kind)
-	if err := copyFile(path(f), path("backup/"+f)); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, f := range []string{activeFile(kind), "original.json"} {
+		os.Remove(path("backup/" + f))
+		if err := copyFile(path(f), path("backup/"+f)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -256,6 +297,10 @@ func rollback(t Trial) error {
 	} else {
 		os.Remove(path(f))
 	}
+	// A trial of an earlier version has no copy of this file.
+	if err := copyFile(path("backup/original.json"), path("original.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	err := reload(t.Kind)
 	os.Remove(path("trial.json"))
 	return err
@@ -263,10 +308,13 @@ func rollback(t Trial) error {
 
 // begin applies a plan and starts its trial.
 func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
+	if err := backup(l.kind); err != nil {
+		return err
+	}
 	if err := remember(p.Options); err != nil {
 		return err
 	}
-	if err := backup(l.kind); err != nil {
+	if err := release(l.kind, p); err != nil {
 		return err
 	}
 	var act Active
@@ -275,7 +323,7 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 		return err
 	}
 	fail := func(err error) error { return errors.Join(err, rollback(t)) }
-	if err := save(l.active, Active{version, raw, p.Wild, planVersion}); err != nil {
+	if err := save(l.active, Active{version, raw, p.Wild, planOf(l.kind)}); err != nil {
 		return fail(err)
 	}
 	if l.kind == kindPorts {
@@ -299,6 +347,12 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 		}
 	}
 	t.begun = time.Now()
+	if l == a.ap {
+		a.setRun(p.WiFi)
+		if a.last != nil && len(a.last.wifi) > 0 && !basicOnly(version) {
+			t.ssids = a.run.expected()
+		}
+	}
 	a.trial = &t
 	return nil
 }
@@ -343,6 +397,8 @@ func Restore(kind string) error {
 func RestoreAll() error {
 	os.Remove(path("trial.json"))
 	dropAddresses()
+	leds := loadLEDs()
+	leds.Enable(true)
 	return errors.Join(Restore(kindWiFi), Restore(kindGateway))
 }
 

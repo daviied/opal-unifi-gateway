@@ -1,7 +1,11 @@
 package agent
 
 import (
+	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +34,14 @@ func otherMAC(mac string, flip byte) string {
 	return hw.String()
 }
 
+// The functions that UniFi can offer for the access point. Without them it does
+// not offer 802.11ac channel widths and a minimum data rate.
+const (
+	wifiCaps    = 512
+	radioCaps2G = 16420
+	radioCaps5G = 117506052
+)
+
 func apDescriptor(mac, hostname string) inform.Descriptor {
 	r := func(name, radio, ht string) inform.Radio {
 		return inform.Radio{Name: name, Radio: radio, HT: ht, MinTxPower: 5, MaxTxPower: 20, NSS: 2, AntennaGain: 3}
@@ -45,6 +57,16 @@ func apDescriptor(mac, hostname string) inform.Descriptor {
 
 func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	m["ip"] = s.address(kindWiFi)
+	if t, ok := m["radio_table"].([]map[string]any); ok {
+		for _, r := range t {
+			if r["radio"] == "na" {
+				r["is_11ac"], r["has_dfs"], r["radio_caps"] = true, true, radioCaps5G
+			} else {
+				r["radio_caps"] = radioCaps2G
+			}
+		}
+	}
+	m["wifi_caps"] = wifiCaps
 	m["uptime"] = s.load.Uptime
 	if m["default"].(bool) {
 		return
@@ -130,7 +152,50 @@ func wifiFacts() (plan.WiFiFacts, error) {
 			f.Networks[strings.TrimPrefix(s.Name, "network.")] = true
 		}
 	}
+	f.Option, f.Feature, f.Now = wifiOption(), wifiFeature(), clock()
 	return wifiFactsFrom(router.ParseUCI(show), f), nil
+}
+
+// wifiOption reads the Wi-Fi scripts of the router, because they ignore a
+// setting that they do not know. It is nil if there are no scripts.
+func wifiOption() func(string) bool {
+	var text []byte
+	for _, g := range []string{"/lib/netifd/hostapd.sh", "/lib/netifd/wireless/*.sh", "/lib/wifi/*.sh"} {
+		files, _ := filepath.Glob(g)
+		for _, f := range files {
+			b, _ := os.ReadFile(f)
+			text = append(append(text, b...), '\n')
+		}
+	}
+	if len(text) == 0 {
+		return nil
+	}
+	return func(o string) bool {
+		return regexp.MustCompile(`\b` + regexp.QuoteMeta(o) + `\b`).Match(text)
+	}
+}
+
+// wifiFeature asks hostapd for its functions. It is nil if hostapd cannot tell.
+func wifiFeature() func(string) bool {
+	has := func(f string) bool {
+		_, err := router.Run("hostapd", "-v"+f)
+		return err == nil
+	}
+	if !has("11n") {
+		return nil
+	}
+	return has
+}
+
+// clock reads the time of the router. Go does not know the time zone file of
+// OpenWrt, so "date" does it.
+func clock() plan.Clock {
+	out, _ := router.Run("date", "+%Y %w %H %M")
+	var y, d, h, m int
+	if n, _ := fmt.Sscanf(out, "%d %d %d %d", &y, &d, &h, &m); n != 4 || y < 2025 || d > 6 {
+		return plan.Clock{} // the router does not have the time from the internet yet
+	}
+	return plan.Clock{Day: d, Minute: h*60 + m, Valid: true}
 }
 
 func wifiFactsFrom(secs []router.Section, f plan.WiFiFacts) plan.WiFiFacts {
@@ -152,7 +217,7 @@ func wifiFactsFrom(secs []router.Section, f plan.WiFiFacts) plan.WiFiFacts {
 		name := strings.TrimPrefix(s.Name, "wireless.")
 		mode := strings.ToLower(s.Opts["hwmode"])
 		five := s.Opts["band"] == "5g" || strings.HasPrefix(mode, "11a") || strings.Contains(strings.ToUpper(s.Opts["htmode"]), "VHT")
-		f.Radios = append(f.Radios, plan.Radio{Name: name, FiveGHz: five, Repeater: repeater[name]})
+		f.Radios = append(f.Radios, plan.Radio{Name: name, FiveGHz: five, Repeater: repeater[name], HTMode: s.Opts["htmode"]})
 	}
 	return f
 }

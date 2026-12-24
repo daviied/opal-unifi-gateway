@@ -16,7 +16,12 @@ func ParseAP(s string) (APConfig, error) {
 	for _, l := range strings.Split(s, "\n") {
 		// A Wi-Fi password can contain "=".
 		if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(l, "#") {
-			c[strings.TrimSpace(k)] = strings.TrimSuffix(v, "\r")
+			k, v = strings.TrimSpace(k), strings.TrimSuffix(v, "\r")
+			// A day can have more than one time range.
+			if old, ok := c[k]; ok && strings.Contains(k, ".schedule_") {
+				v = old + "," + v
+			}
+			c[k] = v
 		}
 	}
 	if len(c) == 0 || c["radio.1.phyname"] == "" {
@@ -29,13 +34,38 @@ func ParseAP(s string) (APConfig, error) {
 type Radio struct {
 	Name     string
 	FiveGHz  bool
-	Repeater bool // it also connects to another Wi-Fi network
+	Repeater bool   // it also connects to another Wi-Fi network
+	HTMode   string // "VHT80"
 }
 
 type WiFiFacts struct {
 	Radios   []Radio
 	APs      []string        // the user's own networks: "wireless.@wifi-iface[0]"
 	Networks map[string]bool // UCI network sections that exist
+	// Option says if the Wi-Fi scripts of the router know a setting, and
+	// Feature if its hostapd has a function. Both can be nil: all are known.
+	Option, Feature func(string) bool
+	// Basic leaves out the settings that a driver can refuse.
+	Basic bool
+	// Now is the time of the router, for the schedules.
+	Now Clock
+}
+
+// WiFiRun is what the program does itself while the Wi-Fi operates.
+type WiFiRun struct {
+	Nets []WiFiNet
+	// MinSignal is the limit in dBm for each band ("ng", "na"), 0 if none.
+	MinSignal map[string]int
+	// Extended says if the plan has settings that a driver can refuse.
+	Extended bool
+}
+
+// WiFiNet is one Wi-Fi network on one radio.
+type WiFiNet struct {
+	Section, SSID string // "wireless.ufi_wifi1"
+	FiveGHz, DFS  bool
+	Schedule      *Schedule
+	Down, Up      int // speed limit in kbit/s, 0 if none
 }
 
 // Radio names that this program reports for the access point.
@@ -75,6 +105,8 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 	}
 	sort.Ints(idx)
 	n := 0
+	run := &WiFiRun{MinSignal: map[string]int{}}
+	p.WiFi = run
 	for _, i := range idx {
 		w, a := fmt.Sprintf("wireless.%d.", i), fmt.Sprintf("aaa.%d.", i)
 		ssid := c[w+"ssid"]
@@ -110,7 +142,7 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 		s.opt("network", net)
 		s.opt("ssid", ssid)
 		s.opt("encryption", enc)
-		if enc != "none" {
+		if enc != "none" && c[a+"wpa.psk"] != "" && enc != "wpa2+ccmp" {
 			s.opt("key", c[a+"wpa.psk"])
 		}
 		if c[w+"hide_ssid"] == "true" {
@@ -119,8 +151,24 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 		if c[w+"l2_isolation"] == "enabled" {
 			s.opt("isolate", "1")
 		}
+		an := apNet{enc: enc, c: c, w: w, a: a, dev: c[w+"devname"], five: r.FiveGHz, name: fmt.Sprintf("Wi-Fi %q on %s", ssid, band), f: f, s: &s, skip: skip}
+		if !an.access() {
+			n--
+			continue
+		}
+		an.options()
+		run.Extended = run.Extended || an.extended
+		wn := WiFiNet{Section: "wireless." + s.Name, SSID: ssid, FiveGHz: r.FiveGHz}
+		if ch, _ := strconv.Atoi(c["radio.2.channel"]); r.FiveGHz && ch >= 52 && ch <= 144 {
+			wn.DFS = true
+		}
+		if wn.Schedule = an.schedule(); wn.Schedule != nil && !wn.Schedule.On(f.Now) {
+			s.opt("disabled", "1")
+		}
+		wn.Down, wn.Up = an.limits()
+		run.Nets = append(run.Nets, wn)
 		p.Sections = append(p.Sections, s)
-		p.Summary = append(p.Summary, fmt.Sprintf("Wi-Fi %q on %s", ssid, band))
+		p.Summary = append(p.Summary, fmt.Sprintf("Wi-Fi %q on %s", ssid, band)+an.text())
 	}
 	if n == 0 {
 		// Without a network of its own the router would lose all Wi-Fi.
@@ -134,25 +182,19 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 		p.Summary = append(p.Summary, "The Wi-Fi networks from the GL.iNet page go off")
 	}
 	for i := 1; i <= 2; i++ {
-		k := fmt.Sprintf("radio.%d.", i)
-		r := radio[c[k+"phyname"]]
-		if r == nil {
-			continue
+		if r := radio[c[fmt.Sprintf("radio.%d.phyname", i)]]; r != nil {
+			run.Extended = buildRadio(c, i, r, f, p, skip) || run.Extended
 		}
-		ch := c[k+"channel"]
-		if ch == "" || ch == "auto" || ch == "0" {
-			continue // keep the channel that the user has now
+	}
+	for i := 1; c[fmt.Sprintf("stamgr.%d.radio", i)] != ""; i++ {
+		k := fmt.Sprintf("stamgr.%d.", i)
+		if v, err := strconv.Atoi(c[k+"minrssi.rssi"]); err == nil && v > 0 && c[k+"minrssi.status"] == "true" {
+			run.MinSignal[c[k+"radio"]] = v - 95
+			p.Summary = append(p.Summary, fmt.Sprintf("Minimum signal %d dBm on %s", v-95, bandName(c[k+"radio"] == "na")))
 		}
-		if v, err := strconv.Atoi(ch); err != nil || v < 1 || v > 196 || (v > 14) != r.FiveGHz {
-			skip("Wi-Fi channel %s", ch)
-			continue
-		}
-		if r.Repeater {
-			skip("Wi-Fi channel %s: the repeater sets the channel", ch)
-			continue
-		}
-		p.Options = append(p.Options, Option{Key: "wireless." + r.Name + ".channel", Value: ch})
-		p.Summary = append(p.Summary, "Wi-Fi channel "+ch)
+	}
+	if c["bandsteering.status"] == "enabled" {
+		skip("Band steering: the Opal has no function for it")
 	}
 	return p, nil
 }
@@ -167,6 +209,12 @@ func encryption(c APConfig, a string) (string, string) {
 		}
 	}
 	key := c[a+"wpa.psk"]
+	if mgmt["WPA-EAP"] || mgmt["WPA-EAP-SHA256"] {
+		if c[a+"radius.auth.1.ip"] == "" {
+			return "", "the RADIUS server is missing"
+		}
+		return "wpa2+ccmp", ""
+	}
 	psk := mgmt["WPA-PSK"] || mgmt["WPA-PSK-SHA256"]
 	switch {
 	case len(mgmt) == 0 && (c[a+"wpa"] == "" || c[a+"wpa"] == "0") && key == "":

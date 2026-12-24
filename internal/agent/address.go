@@ -67,10 +67,13 @@ func reserved(s *sample) map[string]bool {
 	for _, l := range s.leases {
 		m[l.IP] = true
 	}
+	// UniFi also reserves the static address of its own devices.
+	mac := identity()
+	own := []string{otherMAC(mac, 0x40), otherMAC(mac, 0x80)}
 	out, _ := router.Run("uci", "-q", "show", "dhcp")
-	for _, l := range strings.Split(out, "\n") {
-		if k, v, ok := strings.Cut(l, "="); ok && strings.HasSuffix(k, ".ip") {
-			m[strings.Trim(v, "'")] = true
+	for _, h := range router.ParseUCI(out) {
+		if ip := h.Opts["ip"]; ip != "" && !slices.Contains(own, strings.ToLower(h.Opts["mac"])) {
+			m[ip] = true
 		}
 	}
 	return m
@@ -78,8 +81,8 @@ func reserved(s *sample) map[string]bool {
 
 // addresses makes sure that each kind has its own address on the LAN, and
 // removes the addresses that are not necessary. A kind without a free address
-// is not in the result.
-func addresses(s *sample, kinds []string) map[string]string {
+// is not in the result. want has the addresses that the user set in UniFi.
+func addresses(s *sample, kinds []string, want map[string]string) map[string]string {
 	old := map[string]string{}
 	load(addressFile, &old)
 	dev := s.lan.Device
@@ -90,6 +93,11 @@ func addresses(s *sample, kinds []string) map[string]string {
 	taken := reserved(s)
 	now := map[string]string{}
 	for _, k := range kinds {
+		// The address of the user comes first, if no other device has it.
+		if w, e := netip.ParseAddr(want[k]); e == nil && want[k] != old[k] && s.lan.Addr.Contains(w) && w != s.lan.Addr.Addr() &&
+			!taken[want[k]] && !slices.Contains(have, w) && !router.InUse(want[k], dev) {
+			old["was "+k], old[k] = old[k], want[k]
+		}
 		a, err := netip.ParseAddr(old[k])
 		if err == nil && s.lan.Addr.Contains(a) && a != s.lan.Addr.Addr() && !taken[a.String()] && slices.Contains(have, a) {
 			now[k] = a.String()
@@ -131,7 +139,7 @@ func addresses(s *sample, kinds []string) map[string]string {
 	}
 	// Keep the choice of a device that is off, so that it gets it again.
 	for k, ip := range old {
-		if _, ok := now[k]; !ok && !taken[ip] {
+		if _, ok := now[k]; !ok && !taken[ip] && !strings.HasPrefix(k, "was ") {
 			now[k] = ip
 		}
 	}
