@@ -20,7 +20,6 @@ const (
 	portsModel   = "USMINI"
 	portsVersion = "2.1.6.762"
 	portsUplink  = 5
-	portsWiFi    = 4 // the emulated access point
 )
 
 func portsDescriptor(mac, hostname string) inform.Descriptor {
@@ -131,11 +130,6 @@ func (s *sample) fillPorts(m map[string]any, gwMAC string) {
 		case i == portsUplink:
 			p = router.Port{Up: true, Speed: 1000, FullDuplex: true}
 			macs = append(macs, map[string]any{"mac": gwMAC, "ip": ipOf(s.lan), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
-		case i == portsWiFi && s.apMAC != "":
-			// The access point is in the router. This port shows it in
-			// the topology of UniFi.
-			p = router.Port{Up: true, Speed: 1000, FullDuplex: true}
-			macs = append(macs, map[string]any{"mac": s.apMAC, "ip": s.address(kindWiFi), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
 		case i <= len(s.ports):
 			p = s.ports[i-1]
 			for _, e := range s.macTable() {

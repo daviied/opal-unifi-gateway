@@ -75,6 +75,10 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 				"tx_rate": c.TxRate, "rx_rate": c.RxRate, "tx_packets": c.TxPkts, "rx_packets": c.RxPkts,
 				"idletime": c.Inactive / 1000, "state": 31, "authorized": true, "nss": 2,
 			}
+			if c.Signal == 0 { // the source does not tell it
+				delete(e, "signal")
+				delete(e, "rssi")
+			}
 			if k, ok := byMAC[c.MAC]; ok {
 				e["ip"], e["hostname"] = k.IP, k.Name
 			}
@@ -103,6 +107,12 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	}, s.lanC)
 	m["if_table"] = []map[string]any{up}
 	m["uplink"] = "eth0"
+	// The access point names its neighbor as a real one does with LLDP. Without
+	// it, UniFi keeps the last link that it knew.
+	m["lldp_table"] = []map[string]any{{
+		"chassis_id": gwMAC, "chassis_id_subtype": "mac", "is_wired": true,
+		"local_port_idx": 1, "local_port_name": "eth0", "port_id": plan.LANPort,
+	}}
 }
 
 func wifiFacts() (plan.WiFiFacts, error) {

@@ -38,6 +38,7 @@ const usage = `opal-unifi - show and control this router in UniFi
   opal-unifi restore             remove all UniFi settings from this router
   opal-unifi firewall            load the UniFi firewall rules again
   opal-unifi ports               show the state of the switch ports for one minute
+  opal-unifi wifi                show the Wi-Fi clients that the router reports
   opal-unifi version
 `
 
@@ -70,6 +71,8 @@ func main() {
 		}
 	case "ports":
 		err = agent.WatchPorts(os.Stdout, time.Minute)
+	case "wifi":
+		err = agent.ShowWiFi(os.Stdout)
 	case "version":
 		fmt.Println(version)
 	default:

@@ -50,7 +50,7 @@ func TestTopology(t *testing.T) {
 	m := map[string]any{"default": false}
 	s.fillPorts(m, "aa:bb:cc:00:00:01")
 	table := m["port_table"].([]map[string]any)
-	for i, want := range []string{a, b, "", s.apMAC, "aa:bb:cc:00:00:01"} {
+	for i, want := range []string{a, b, "", "", "aa:bb:cc:00:00:01"} {
 		macs := table[i]["mac_table"].([]map[string]any)
 		if want == "" && len(macs) == 0 {
 			continue
@@ -59,9 +59,9 @@ func TestTopology(t *testing.T) {
 			t.Errorf("port %d: %v", i+1, table[i])
 		}
 	}
-	s.apMAC = ""
-	s.fillPorts(m, "aa:bb:cc:00:00:01")
-	if m["port_table"].([]map[string]any)[3]["up"] != false {
-		t.Error("port 4 is only for the access point")
+	s.fill(m, "aa:bb:cc:00:00:01")
+	macs := m["port_table"].([]map[string]any)[0]["mac_table"].([]map[string]any)
+	if macs[len(macs)-1]["mac"] != s.apMAC {
+		t.Errorf("the gateway must report the access point: %v", macs)
 	}
 }

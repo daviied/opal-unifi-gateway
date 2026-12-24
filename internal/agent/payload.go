@@ -124,7 +124,12 @@ func (s *sample) fill(m map[string]any, mac string) {
 		}, c)
 	}
 	lanPort := port(1, plan.LANPort, s.lanC, false)
-	lanPort["mac_table"] = s.macTable()
+	macs := s.macTable()
+	if s.apMAC != "" {
+		// UniFi shows the access point below the device that reports it.
+		macs = append(macs, map[string]any{"mac": s.apMAC, "ip": s.address(kindWiFi), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
+	}
+	lanPort["mac_table"] = macs
 	m["port_table"] = []map[string]any{lanPort, port(2, plan.WANPort, s.wanC, true)}
 	m["config_port_table"] = []map[string]any{
 		{"ifname": plan.LANPort, "networkgroup": "LAN", "name": "LAN", "switch": "none"},

@@ -271,18 +271,40 @@ func (a *Agent) read(wifi, ports bool) *sample {
 		kinds = append(kinds, kindPorts)
 	}
 	s.addrs = addresses(s, kinds)
-	if wifi {
-		s.wifi = router.WiFi()
-	}
 	s.ports, s.portsKnown = lanPorts(s.lanC)
+	seen := bridges(devs)
+	if wifi {
+		s.wifi = router.WiFi(seen)
+	}
+	s.wired = a.learner.place(s.at, s.ports, seen, s.clients)
+	return s
+}
+
+// bridges lists the devices that the bridges of the networks know.
+func bridges(devs map[string]bool) map[string]router.Seen {
 	seen := map[string]router.Seen{}
 	for d := range devs {
 		for m, e := range router.Bridge(d) {
 			seen[m] = e
 		}
 	}
-	s.wired = a.learner.place(s.at, s.ports, seen, s.clients)
-	return s
+	return seen
+}
+
+// ShowWiFi prints the Wi-Fi clients that each source knows.
+func ShowWiFi(w io.Writer) error {
+	nets, err := router.Nets()
+	if err != nil {
+		return err
+	}
+	devs := map[string]bool{}
+	for _, n := range nets {
+		if n.Name == "lan" || strings.HasPrefix(n.Name, plan.Prefix) {
+			devs[n.Device] = true
+		}
+	}
+	router.ShowWiFi(w, bridges(devs))
+	return nil
 }
 
 func lanRange(lan router.Net) *dhcpRange {
