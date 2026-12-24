@@ -38,6 +38,21 @@ func TestPresent(t *testing.T) {
 	}
 }
 
+func TestLeftWiFi(t *testing.T) {
+	const m = "02:00:00:00:00:01"
+	var air airTimes
+	now := time.Now()
+	n := func(on bool, after, age time.Duration) int {
+		return len(air.without([]router.Client{{MAC: m}}, map[string]bool{m: on}, map[string]router.Seen{m: {Port: "eth0.1", Age: age}}, now.Add(after)))
+	}
+	if n(true, 0, 0) != 1 || n(false, time.Second, 0) != 0 || n(false, time.Minute, time.Minute) != 0 {
+		t.Error("a device that left the Wi-Fi is still there")
+	}
+	if n(false, time.Minute, time.Second) != 1 {
+		t.Error("a device that moved to a cable is missing")
+	}
+}
+
 func TestCycle(t *testing.T) {
 	for took, want := range map[time.Duration]time.Duration{0: 3 * time.Second, 2 * time.Second: 8 * time.Second, 9 * time.Second: 10 * time.Second} {
 		if cycle(took) != want {

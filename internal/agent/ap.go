@@ -114,7 +114,10 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 			if k, ok := byMAC[c.MAC]; ok {
 				e["ip"], e["hostname"] = k.IP, k.Name
 				b := s.traffic[k.IP]
-				e["tx_bytes"], e["rx_bytes"] = b.Down, b.Up
+				if !s.multi {
+					// The Gateway Max reports them. UniFi would count them twice.
+					e["tx_bytes"], e["rx_bytes"] = b.Down, b.Up
+				}
 				sum = sum.Add(b)
 			}
 			sta = append(sta, e)

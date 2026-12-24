@@ -75,6 +75,36 @@ func present(clients []router.Client, seen map[string]router.Seen, wifi []router
 	return out, ask
 }
 
+// airTimes tells when each device was on the Wi-Fi for the last time.
+type airTimes map[string]time.Time
+
+// without leaves out the devices that left the Wi-Fi. The ARP table still has
+// them, and UniFi would show them as devices with a cable. A device that moved to
+// a cable has new traffic on the bridge.
+func (t *airTimes) without(clients []router.Client, onAir map[string]bool, seen map[string]router.Seen, now time.Time) []router.Client {
+	if *t == nil {
+		*t = airTimes{}
+	}
+	for m, on := range onAir {
+		if on {
+			(*t)[m] = now
+		}
+	}
+	return slices.DeleteFunc(clients, func(c router.Client) bool {
+		last, ok := (*t)[c.MAC]
+		if !ok || onAir[c.MAC] {
+			return false
+		}
+		// The device can leave some time after the last look.
+		e, ok := seen[c.MAC]
+		if ok && isWired(e.Port) && now.Sub(last) > maxWait && e.Age < quiet {
+			delete(*t, c.MAC)
+			return false
+		}
+		return true
+	})
+}
+
 // apPort gives the Wi-Fi interface of a bridge port. The port of a private
 // password has the name of the interface and more: "wlan0.20".
 func apPort(port string, vap map[string]bool) string {

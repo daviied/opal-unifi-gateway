@@ -220,6 +220,13 @@ func (s *sample) sockets(macs []map[string]any, port func(int, string, router.Co
 	for i := range tables {
 		tables[i] = []map[string]any{}
 	}
+	air := 0 // the port that lists the Wi-Fi devices, one with a link if possible
+	for i := range tables {
+		if i < len(s.ports) && s.ports[i].Up {
+			air = i
+			break
+		}
+	}
 	inside := []map[string]any{}
 	for _, e := range macs {
 		mac, _ := e["mac"].(string)
@@ -227,6 +234,11 @@ func (s *sample) sockets(macs []map[string]any, port func(int, string, router.Co
 		if ok && k < len(tables) && !wifi[mac] {
 			sums[k] = sums[k].Add(s.traffic[e["ip"].(string)])
 			tables[k] = append(tables[k], e)
+		} else if wifi[mac] {
+			// UniFi counts the internet traffic only from the ports of the
+			// model. The access point tells that the device is on Wi-Fi, so the
+			// port has no other effect.
+			tables[air] = append(tables[air], e)
 		} else {
 			inside = append(inside, e)
 		}

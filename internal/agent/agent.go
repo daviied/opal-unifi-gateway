@@ -81,6 +81,7 @@ type Agent struct {
 	history    []bool
 	wanPings   pings
 	pinged     time.Time
+	air        airTimes
 	airChange  chan struct{}   // a device joins or leaves the Wi-Fi
 	onAir      map[string]seat // see tellLeft
 	notice     map[string]any  // goes with the next report of the access point
@@ -331,6 +332,7 @@ func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *s
 	s.clients, ask = present(s.clients, seen, s.wifi, s.ports, s.portsKnown)
 	nudge(ask)
 	dropGone(s.wifi, s.clients)
+	s.clients = a.air.without(s.clients, s.onWiFi(), seen, s.at)
 	var local []netip.Prefix
 	for _, n := range nets {
 		if n.Addr.IsValid() && (n.Name == "lan" || strings.HasPrefix(n.Name, plan.Prefix)) {
