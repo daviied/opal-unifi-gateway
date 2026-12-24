@@ -99,3 +99,29 @@ func TestVPNLink(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayPorts(t *testing.T) {
+	sw := func(port string) string {
+		return `{"udapi":{"interfaces":[{"identification":{"id":"eth4"},"status":{"enabled":true}},{"identification":{"id":"eth0"},"status":{"enabled":true}},
+{"identification":{"id":"switch0","type":"switch"},"status":{"enabled":true},"switch":{"ports":[{"enabled":true,"interface":{"id":"eth0"},"pvid":20,"vid":[30]}` + port + `]}}]}}`
+	}
+	for _, x := range []struct{ port, want, skipped string }{
+		{`,{"enabled":true,"interface":{"id":"eth1"},"pvid":1,"vid":[20,30]}`, "2 6t|1 2t 6t|1t 2t 6t|LAN port 1: VLAN 20, tagged: VLAN 30|LAN port 2: the default LAN, tagged: VLAN 20, VLAN 30", ""},
+		{`,{"enabled":false,"interface":{"id":"eth1"},"pvid":1,"isolated":true}`, "6t|1 6t|1t 6t|LAN port 1: VLAN 20, tagged: VLAN 30|LAN port 2: off", "LAN port 2: isolation"},
+		{"", "2 6t|1 2t 6t|1t 2t 6t|LAN port 1: VLAN 20, tagged: VLAN 30|LAN port 2: the default LAN, tagged: VLAN 20, VLAN 30", "LAN port 2 as an internet port. It stays a LAN port"},
+	} {
+		c, err := udapi.Parse(sw(x.port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := gatewayPorts(c)
+		f := portFacts(p)
+		got := strings.Join([]string{f.Switch.members(1, p, true), f.Switch.members(20, p, true), f.Switch.members(30, p, true), strings.Join(p.Summary(), "|")}, "|")
+		if got != x.want || strings.Join(p.Skipped, "|") != x.skipped {
+			t.Errorf("%s:\n%s\n%s\n%q", x.port, got, x.want, p.Skipped)
+		}
+	}
+	if c, _ := udapi.Parse(`{"udapi":{"interfaces":[]}}`); gatewayPorts(c) != nil {
+		t.Error("no switch must give no settings")
+	}
+}

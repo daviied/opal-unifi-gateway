@@ -116,6 +116,7 @@ type Interface struct {
 	Status struct {
 		Enabled bool   `json:"enabled"`
 		Comment string `json:"comment"`
+		Speed   string `json:"speed"`
 	} `json:"status"`
 	Addresses []Address `json:"addresses"`
 	VLAN      *struct {
@@ -126,6 +127,15 @@ type Interface struct {
 		ID         int  `json:"id"`
 		Interfaces []ID `json:"interfaces"`
 	} `json:"bridge"`
+	Switch *struct {
+		Ports []struct {
+			Enabled   *bool `json:"enabled"`
+			Interface Name  `json:"interface"`
+			PVID      int   `json:"pvid"`
+			VID       []int `json:"vid"`
+			Isolated  bool  `json:"isolated"`
+		} `json:"ports"`
+	} `json:"switch"`
 	PPPoE *struct {
 		Username  string `json:"username"`
 		Password  string `json:"password"`

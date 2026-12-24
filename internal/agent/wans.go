@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,16 +187,27 @@ func addMetrics(out []plan.Source, show string) bool {
 }
 
 // chooseModel sets the model of the gateway for a new adoption.
-func (a *Agent) chooseModel(adopted bool) {
+func (a *Agent) chooseModel(adopted bool) error {
 	var m model
 	load(modelFile, &m)
 	if !adopted && m.MultiWAN != a.settings.MultiWAN {
+		if a.trial != nil {
+			return errBusy
+		}
+		// The LAN ports are a part of the Gateway Max, but a second device
+		// with the Gateway Lite.
+		os.Remove(path(a.sw.active))
+		a.sw.session, a.sw.summary, a.sw.skipped, a.sw.applyError, a.sw.badCfg = nil, nil, nil, "", ""
+		if err := a.releasePorts(); err != nil {
+			return err
+		}
 		m.MultiWAN = a.settings.MultiWAN
 		if err := save(modelFile, m); err != nil {
-			log.Printf("save the model: %v", err)
+			return err
 		}
 	}
 	a.multi = m.MultiWAN
+	return nil
 }
 
 // tendWANs applies the order again if there is a new connection, for example

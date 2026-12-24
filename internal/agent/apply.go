@@ -92,7 +92,8 @@ type Active struct {
 //	   dynamic DNS and the VPN server
 //	3: the VPN clients, the traffic routes and encrypted DNS
 //	4: static routes through a VPN, no default route of the controller
-const planVersion = 4
+//	5: the LAN ports of the Gateway Max
+const planVersion = 5
 
 // wifiPlanVersion is the same for the access point.
 //
@@ -157,6 +158,11 @@ func Facts(s Settings) (plan.Facts, error) {
 		}
 	}
 	var act Active
+	var m model
+	load(modelFile, &m)
+	if f.GatewayPorts = s.Ports && m.MultiWAN; f.GatewayPorts {
+		return f, nil
+	}
 	if s.Ports && load(activeFile(kindPorts), &act) {
 		if f.Ports, err = plan.ParsePorts(act.SystemCfg); err != nil {
 			return f, err

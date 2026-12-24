@@ -82,6 +82,9 @@ type Facts struct {
 	OwnOrder []string
 	// VPNIn permits connections from the networks behind the VPN clients.
 	VPNIn bool
+	// GatewayPorts takes the settings of the LAN ports from the gateway
+	// configuration, not from Ports.
+	GatewayPorts bool
 }
 
 // Bridge gives the OpenWrt section and device for a UniFi bridge.
@@ -161,6 +164,18 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 	var corp, guest []string
 	next := 0
 	done := map[int]bool{}
+	if f.GatewayPorts {
+		if f.Switch == nil || len(f.Switch.LAN()) < LANPorts {
+			skip("LAN port settings: the switch of this router is not known")
+		} else if f.Ports = gatewayPorts(c); f.Ports != nil {
+			for _, s := range f.Ports.Skipped {
+				skip("%s", s)
+			}
+			for _, s := range f.Ports.Summary() {
+				say("%s", s)
+			}
+		}
+	}
 	if f.Switch != nil {
 		next = f.Switch.Next
 	}

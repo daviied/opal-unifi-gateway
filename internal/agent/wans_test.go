@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"net/netip"
 	"testing"
 
@@ -33,7 +34,22 @@ func TestThreeWANs(t *testing.T) {
 	s.wans[0].net = router.Net{Name: "wan", Proto: "static"}
 	s.wans[1].net, s.wans[1].c, s.wans[1].n, s.wans[1].good = rep, router.Counters{Up: true, MAC: "02:00:00:00:00:09"}, 2, 1
 	m := map[string]any{"default": false}
+	s.ports = []router.Port{{}, {Up: true, Speed: 100}}
+	s.apMAC = "02:00:00:00:00:41"
+	s.clients = []router.Client{{MAC: "a", IP: "1"}, {MAC: "b", IP: "2"}}
+	s.wired = map[string]int{"a": 1}
+	s.traffic = map[string]router.Bytes{"1": {Down: 5}}
 	s.fill(m, "02:00:00:00:00:01")
+	pt := m["port_table"].([]map[string]any)
+	list := func(p map[string]any) (out string) {
+		for _, e := range p["mac_table"].([]map[string]any) {
+			out += e["mac"].(string) + " "
+		}
+		return
+	}
+	if pt[1]["ifname"] != "eth1" || pt[1]["speed"] != 100 || fmt.Sprint(pt[1]["tx_bytes"]) != "5" || list(pt[0]) != "" || list(pt[1]) != "a " || list(pt[2]) != "b 02:00:00:00:00:41 " {
+		t.Errorf("LAN ports: %v", pt[:3])
+	}
 	if m["uplink"] != "eth3" || m["ip"] != "10.1.0.2" || m["usg2_caps"].(int)&udapi.USG2CapWANPorts == 0 {
 		t.Errorf("uplink %v, ip %v, caps %v", m["uplink"], m["ip"], m["usg2_caps"])
 	}
@@ -41,7 +57,7 @@ func TestThreeWANs(t *testing.T) {
 	for _, e := range m["ethernet_table"].([]map[string]any) {
 		macs[e["mac"]] = true
 	}
-	if len(macs) != 4 || len(m["port_table"].([]map[string]any)) != 5 || len(m["if_table"].([]map[string]any)) != 4 {
+	if len(macs) != 4 || len(pt) != 6 || len(m["if_table"].([]map[string]any)) != 4 {
 		t.Errorf("%v %v %v", macs, m["port_table"], m["if_table"])
 	}
 	st := m["uptime_stats"].(map[string]any)

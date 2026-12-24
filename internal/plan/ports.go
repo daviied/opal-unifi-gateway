@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/daviied/opal-unifi-gateway/internal/udapi"
 )
 
 // LANPorts is the number of LAN sockets on the Opal. They are ports 1 and 2 of
@@ -157,6 +159,73 @@ func ParsePorts(raw string) (*Ports, error) {
 	sort.Strings(other)
 	c.Skipped = other
 	return c, nil
+}
+
+// gatewayPorts reads the settings of the ports 1 and 2 of the Gateway Max. The
+// result is nil if the configuration has none.
+func gatewayPorts(c *udapi.Config) *Ports {
+	// See udapi.swapPorts for the name of the second port.
+	names := [LANPorts]string{LANPort, udapi.MaxWANPort}
+	out := &Ports{normal: map[int]string{}, own: map[[2]int]string{}, off: map[int]bool{}}
+	vlans := map[int]bool{1: true}
+	found := map[string]bool{}
+	for _, i := range c.Interfaces {
+		if i.Switch == nil {
+			continue
+		}
+		for _, x := range i.Switch.Ports {
+			n := slices.Index(names[:], string(x.Interface)) + 1
+			if n == 0 {
+				continue
+			}
+			found[names[n-1]] = true
+			out.off[n] = x.Enabled != nil && !*x.Enabled
+			if x.Isolated {
+				out.Skipped = append(out.Skipped, fmt.Sprintf("LAN port %d: isolation", n))
+			}
+			for _, v := range x.VID {
+				vlans[v] = true
+				out.own[[2]int{v, n}] = tagOn
+			}
+			if x.PVID > 0 {
+				vlans[x.PVID] = true
+				out.own[[2]int{x.PVID, n}] = untagged
+			}
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	for _, i := range c.Interfaces {
+		n := slices.Index(names[:], i.Identification.ID) + 1
+		if n == 0 || !found[names[n-1]] {
+			continue
+		}
+		if !i.Status.Enabled {
+			out.off[n] = true
+		}
+		if v := i.Status.Speed; v != "" && v != "auto" {
+			out.Skipped = append(out.Skipped, fmt.Sprintf("LAN port %d: a fixed speed", n))
+		}
+	}
+	for v := range vlans {
+		if v < 1 || v > 4094 {
+			continue
+		}
+		out.vlans = append(out.vlans, v)
+	}
+	slices.Sort(out.vlans)
+	for n, name := range names {
+		if found[name] {
+			continue
+		}
+		out.Skipped = append(out.Skipped, fmt.Sprintf("LAN port %d as an internet port. It stays a LAN port", n+1))
+		for _, v := range out.vlans {
+			out.own[[2]int{v, n + 1}] = tagOn
+		}
+		out.own[[2]int{1, n + 1}] = untagged
+	}
+	return out
 }
 
 // Summary tells what each LAN socket does.

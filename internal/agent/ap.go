@@ -143,9 +143,13 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	m["uplink"] = "eth0"
 	// The access point names its neighbor as a real one does with LLDP. Without
 	// it, UniFi keeps the last link that it knew.
+	gwPort := plan.LANPort
+	if s.multi {
+		gwPort = wifiName
+	}
 	m["lldp_table"] = []map[string]any{{
 		"chassis_id": gwMAC, "chassis_id_subtype": "mac", "is_wired": true,
-		"local_port_idx": 1, "local_port_name": "eth0", "port_id": plan.LANPort,
+		"local_port_idx": 1, "local_port_name": "eth0", "port_id": gwPort,
 	}}
 }
 

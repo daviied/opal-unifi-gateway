@@ -88,7 +88,7 @@ type Agent struct {
 
 func (a *Agent) links() []*link {
 	ls := []*link{a.gw}
-	if a.settings.Ports {
+	if a.settings.Ports && !a.multi {
 		ls = append(ls, a.sw)
 	}
 	if a.settings.WiFi {
@@ -230,7 +230,9 @@ func (a *Agent) start(l *link) error {
 		l.session = newPortsSession(a, &st, u, host)
 		return nil
 	}
-	a.chooseModel(st.Adopted)
+	if err := a.chooseModel(st.Adopted); err != nil {
+		return err
+	}
 	l.session = inform.NewSessionWith(descriptor(a.mac, "", host, a.multi), u,
 		time.Now().Add(-time.Duration(router.Uptime())*time.Second),
 		inform.SessionOptions{
@@ -362,7 +364,7 @@ func (a *Agent) Run(ctx context.Context) {
 	defer a.leave()
 	for {
 		a.mu.Lock()
-		wifi, ports, multi := a.settings.WiFi, a.settings.Ports, a.multi
+		wifi, ports, multi := a.settings.WiFi, a.settings.Ports && !a.multi, a.multi
 		want := map[string]string{}
 		for _, l := range []*link{a.ap, a.sw} {
 			_, raw := l.current()
@@ -460,6 +462,10 @@ func (a *Agent) step(ctx context.Context, l *link) time.Duration {
 	if a.trial != nil && a.trial.Kind == l.kind {
 		a.checkTrial(l, err == nil && code == 200)
 	}
+	if l == a.gw && a.trial == nil && !sess.Adopted() && a.multi != a.settings.MultiWAN {
+		l.session = nil // the next session has the other model
+		return time.Second
+	}
 	if a.trial == nil {
 		a.takePending(l)
 	}
@@ -517,9 +523,6 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 		// the internet connection.
 		log.Printf("%s: the controller removed this device", l.kind)
 		l.badCfg, l.summary, l.skipped, l.applyError = "", nil, nil, ""
-		if l == a.gw && a.multi != a.settings.MultiWAN {
-			l.session = nil // the next session has the other model
-		}
 	case inform.EffectRebooted:
 		if !a.rebooting {
 			log.Printf("%s: the controller asked for a restart", l.kind)
@@ -803,7 +806,7 @@ func (a *Agent) Configure(s Settings) error {
 	if old.MultiWAN != s.MultiWAN && a.gw.session != nil && !a.gw.session.Adopted() {
 		a.gw.session = nil
 	}
-	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || old.VPNIn != s.VPNIn || portsOff) {
+	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || old.VPNIn != s.VPNIn || portsOff || old.Ports != s.Ports && a.multi) {
 		a.gw.badCfg = ""
 		a.reapply(a.gw)
 	} else {

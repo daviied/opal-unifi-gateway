@@ -38,9 +38,9 @@ p{margin:0 0 12px}
 <label for="ctl">UniFi controller address</label><input id="ctl" type="text" placeholder="192.168.8.50" autocapitalize="off" spellcheck="false" required>
 <label class="sw"><input id="control" type="checkbox"><div>Let UniFi control this router<span>UniFi sets the LAN address, VLANs, DHCP, DNS records, firewall, port forwards and routes. If this is off, UniFi only shows the router.</span></div></label>
 <label class="sw"><input id="wifi" type="checkbox"><div>Let UniFi control the Wi-Fi<span>The Opal shows as a second device, an AP-AC-Lite. Adopt it too. UniFi Wi-Fi networks then replace the ones from the GL.iNet page. A repeater connection stays.</span></div></label>
-<label class="sw"><input id="ports" type="checkbox"><div>Let UniFi control the LAN ports<span>The two LAN ports show as ports 1 and 2 of a USW Flex Mini. Adopt it too. This needs UniFi control of the router. The WAN port does not change.</span></div></label>
+<label class="sw"><input id="ports" type="checkbox"><div>Let UniFi control the LAN ports<span>The two LAN ports show as ports 1 and 2 of a USW Flex Mini. Adopt it too. If the Opal shows as a Gateway Max, they are ports 1 and 2 of the gateway, and there is no Flex Mini. This needs UniFi control of the router. The WAN port does not change.</span></div></label>
 <label class="sw"><input id="cwan" type="checkbox"><div>Let UniFi change the internet connection<span>Keep this off if the Opal gets internet from Wi-Fi (repeater) or USB.</span></div></label>
-<label class="sw"><input id="multi" type="checkbox"><div>Show Ethernet, repeater and USB in UniFi<span>The Opal shows as a Gateway Max with three internet connections. The order in UniFi sets which one the Opal uses first. UniFi needs a new adoption for this change.</span></div></label>
+<label class="sw"><input id="multi" type="checkbox"><div>Show Ethernet, repeater and USB in UniFi<span>The Opal shows as a Gateway Max with three internet connections, and with the two LAN ports. It replaces the Gateway Lite and the USW Flex Mini. The order in UniFi sets which one the Opal uses first. UniFi needs a new adoption for this change.</span></div></label>
 <label class="sw"><input id="vpnin" type="checkbox"><div>Let networks behind a VPN client connect to this network<span>This is for a WireGuard link to your home. It applies only to the networks that have a static route through the VPN client in UniFi. Keep it off for a commercial VPN.</span></div></label>
 <p id="remove" class="warn" hidden></p>
 <button id="save">Save</button><p id="serr" class="bad" role="alert"></p></section></form>
@@ -72,7 +72,7 @@ function put(a,b,w){$(a).textContent=w[0];$(a).className=w[1];$(b).textContent=w
 function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.settings;
  put('state','help',c.controller?word(g,s.model,c.control?'UniFi controls this router.':'UniFi shows this router but does not change it.'):['Not set up','warn','Type the address of your UniFi controller below.']);
  $('aerr').textContent=g.apply_error;$('wsec').hidden=!c.wifi;put('wstate','whelp',word(w,'AP-AC-Lite','UniFi controls the Wi-Fi.'));$('werr').textContent=w.apply_error;
- $('nsec').hidden=!c.ports;put('nstate','nhelp',word(n,'USW Flex Mini',c.control?'UniFi controls the LAN ports.':'Turn on UniFi control of the router. Then the port settings start.'));$('nerr').textContent=n.apply_error;
+ $('nsec').hidden=!c.ports||s.model=='Gateway Max';put('nstate','nhelp',word(n,'USW Flex Mini',c.control?'UniFi controls the LAN ports.':'Turn on UniFi control of the router. Then the port settings start.'));$('nerr').textContent=n.apply_error;
  $('retry').hidden=!((g.apply_error&&c.control)||(w.apply_error&&c.wifi)||(n.apply_error&&c.ports&&c.control));
  $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('mac').textContent=s.mac||'–';
  const lp=s.lan_ports||[];document.querySelectorAll('.lp').forEach((e,i)=>{const p=lp[i>>1];e.hidden=!p;if(p&&i%2)e.textContent=p.up?'Connected'+(p.speed?', '+p.speed+' Mbit/s':''):'Not connected'});

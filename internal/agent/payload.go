@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"math"
 	"net"
 	"net/netip"
@@ -144,11 +145,11 @@ func (s *sample) fill(m map[string]any, mac string) {
 		// UniFi shows the access point below the device that reports it.
 		macs = append(macs, map[string]any{"mac": s.apMAC, "ip": s.address(kindWiFi), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
 	}
-	lanPort["mac_table"] = macs
 	if s.multi {
-		s.fillWANs(m, mac, lanPort, port)
+		s.fillWANs(m, mac, macs, port)
 		return
 	}
+	lanPort["mac_table"] = macs
 	m["port_table"] = []map[string]any{lanPort, port(2, plan.WANPort, s.wanC, true)}
 	m["config_port_table"] = []map[string]any{
 		{"ifname": plan.LANPort, "networkgroup": "LAN", "name": "LAN", "switch": "none"},
@@ -175,11 +176,11 @@ type wanPort struct {
 
 // fillWANs is the part of fill for the Gateway Max. The ports of the UniFi model
 // show the connections: 5 is the cable, 4 the repeater and 3 USB.
-func (s *sample) fillWANs(m map[string]any, mac string, lanPort map[string]any, port func(int, string, router.Counters, bool) map[string]any) {
+func (s *sample) fillWANs(m map[string]any, mac string, macs []map[string]any, port func(int, string, router.Counters, bool) map[string]any) {
 	m["usg2_caps"] = udapi.USG2Caps | udapi.USG2CapWANPorts
 	m["udapi_caps"] = m["udapi_caps"].(int) | udapi.CapsWANOrder
 	uplink := s.active().ifname
-	ports := []map[string]any{lanPort, port(2, "eth1", router.Counters{Speed: 1000, FullDuplex: true}, false)}
+	ports := s.sockets(macs, port)
 	config := []map[string]any{
 		{"ifname": plan.LANPort, "networkgroup": "LAN", "name": "LAN", "switch": "none"},
 		{"ifname": "eth1", "networkgroup": "LAN", "name": "LAN", "switch": "none"},
@@ -202,6 +203,48 @@ func (s *sample) fillWANs(m map[string]any, mac string, lanPort map[string]any, 
 		s.fillAdopted(m, mac, wans, uplink)
 	}
 }
+
+// sockets gives the ports 1 and 2 of the Gateway Max, which are the LAN sockets.
+func (s *sample) sockets(macs []map[string]any, port func(int, string, router.Counters, bool) map[string]any) []map[string]any {
+	wifi := s.onWiFi()
+	tables := make([][]map[string]any, plan.LANPorts)
+	sums := make([]router.Bytes, plan.LANPorts)
+	for i := range tables {
+		tables[i] = []map[string]any{}
+	}
+	inside := []map[string]any{}
+	for _, e := range macs {
+		mac, _ := e["mac"].(string)
+		k, ok := s.wired[mac]
+		if ok && k < len(tables) && !wifi[mac] {
+			sums[k] = sums[k].Add(s.traffic[e["ip"].(string)])
+			tables[k] = append(tables[k], e)
+		} else {
+			inside = append(inside, e)
+		}
+	}
+	var out []map[string]any
+	for i := range tables {
+		c := carries(sums[i])
+		if i < len(s.ports) {
+			c.Up, c.Speed, c.FullDuplex = s.ports[i].Up, s.ports[i].Speed, s.ports[i].FullDuplex
+		}
+		p := port(i+1, fmt.Sprintf("eth%d", i), c, false)
+		p["mac_table"] = tables[i]
+		out = append(out, p)
+	}
+	// The access point is inside the Opal and has no socket. This entry is not
+	// a port of the model. UniFi shows it only in the list of ports.
+	p := port(wifiPort, wifiName, router.Counters{Up: true, Speed: 1000, FullDuplex: true}, false)
+	p["mac_table"] = inside
+	return append(out, p)
+}
+
+// The entry for the access point and the devices that are not on a socket.
+const (
+	wifiPort = 9
+	wifiName = "wifi0"
+)
 
 func (s *sample) fillAdopted(m map[string]any, mac string, wans []wanPort, uplink string) {
 	l := s.load
