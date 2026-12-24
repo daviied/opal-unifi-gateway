@@ -327,6 +327,7 @@ func Restore(kind string) error {
 // RestoreAll is for the removal of the program.
 func RestoreAll() error {
 	os.Remove(path("trial.json"))
+	dropAddresses()
 	return errors.Join(Restore(kindWiFi), Restore(kindGateway))
 }
 

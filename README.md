@@ -50,6 +50,8 @@ At adoption, UniFi learns the LAN address and the DHCP range of the Opal. Thus t
 | 3 and 4 | Not used |
 | 5 | The connection to the router inside the Opal. Do not change it. |
 
+The access point and the switch each use a second address of the LAN, so that UniFi does not warn of an address conflict. The Opal selects free addresses at the end of the LAN, for example `192.168.8.254` and `192.168.8.253`.
+
 A port shows as active in UniFi when a cable with a device is connected. The Opal page shows the same state. To see what the switch reports while you move a cable, run `opal-unifi ports` on the Opal.
 
 You can set the native network, the tagged networks, and turn a port off. An "off" port has no traffic, but its light can stay on. Speed, isolation and storm control are not possible.

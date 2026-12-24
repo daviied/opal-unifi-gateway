@@ -229,7 +229,7 @@ func (a *Agent) start(l *link) error {
 	return nil
 }
 
-func (a *Agent) read(wifi bool) *sample {
+func (a *Agent) read(wifi, ports bool) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -262,6 +262,14 @@ func (a *Agent) read(wifi bool) *sample {
 		}
 	}
 	s.lanDHCP = lanRange(s.lan)
+	var kinds []string
+	if wifi {
+		kinds = append(kinds, kindWiFi)
+	}
+	if ports {
+		kinds = append(kinds, kindPorts)
+	}
+	s.addrs = addresses(s, kinds)
 	if wifi {
 		s.wifi = router.WiFi()
 	}
@@ -296,9 +304,9 @@ func lanRange(lan router.Net) *dhcpRange {
 func (a *Agent) Run(ctx context.Context) {
 	for {
 		a.mu.Lock()
-		wifi := a.settings.WiFi
+		wifi, ports := a.settings.WiFi, a.settings.Ports
 		a.mu.Unlock()
-		s := a.read(wifi)
+		s := a.read(wifi, ports)
 		a.mu.Lock()
 		a.last = s
 		ls := a.links()

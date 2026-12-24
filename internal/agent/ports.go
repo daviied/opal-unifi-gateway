@@ -112,7 +112,7 @@ func WatchPorts(w io.Writer, d time.Duration) error {
 }
 
 func (s *sample) fillPorts(m map[string]any, gwMAC string) {
-	m["ip"] = ipOf(s.lan)
+	m["ip"] = s.address(kindPorts)
 	m["uptime"] = s.load.Uptime
 	if m["default"].(bool) {
 		return
@@ -152,7 +152,7 @@ func (s *sample) fillPorts(m map[string]any, gwMAC string) {
 	}
 	m["port_table"] = table
 	m["if_table"] = []map[string]any{counters(map[string]any{
-		"name": "eth0", "ip": ipOf(s.lan), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
+		"name": "eth0", "ip": s.address(kindPorts), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
 		"speed": 1000, "full_duplex": true, "num_port": portsUplink, "time_delta": 10.0,
 	}, router.Counters{})}
 	m["uplink"] = "eth0"

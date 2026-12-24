@@ -44,7 +44,7 @@ func apDescriptor(mac, hostname string) inform.Descriptor {
 }
 
 func (s *sample) fillAP(m map[string]any, gwMAC string) {
-	m["ip"] = ipOf(s.lan)
+	m["ip"] = s.address(kindWiFi)
 	m["uptime"] = s.load.Uptime
 	if m["default"].(bool) {
 		return
@@ -98,7 +98,7 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	}
 	m["radio_table_stats"] = stats
 	up := counters(map[string]any{
-		"name": "eth0", "ip": ipOf(s.lan), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
+		"name": "eth0", "ip": s.address(kindWiFi), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
 		"speed": 1000, "full_duplex": true, "num_port": 1, "time_delta": 10.0,
 	}, s.lanC)
 	m["if_table"] = []map[string]any{up}

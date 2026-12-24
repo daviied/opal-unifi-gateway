@@ -64,6 +64,8 @@ type sample struct {
 	ports     []router.Port
 	// portsKnown is false if the switch does not tell the state of its ports.
 	portsKnown bool
+	// addrs has the own LAN addresses of the access point and the switch.
+	addrs map[string]string
 }
 
 type dhcpRange struct {

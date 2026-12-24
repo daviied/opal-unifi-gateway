@@ -351,3 +351,17 @@ func Ping(host string) (float64, bool) {
 	v, err := strconv.ParseFloat(m[1], 64)
 	return v, err == nil
 }
+
+// InUse says if a device on the local network has the address. A device that
+// does not answer a ping still answers the ARP request before it.
+func InUse(ip, dev string) bool {
+	if _, ok := Ping(ip); ok {
+		return true
+	}
+	for _, c := range parseARP(readStr("/proc/net/arp"), map[string]bool{dev: true}, nil) {
+		if c.IP == ip {
+			return true
+		}
+	}
+	return false
+}
