@@ -141,7 +141,7 @@ func (r *wifiRun) schedules() {
 		log.Print(err)
 		return
 	}
-	if err := reload(kindWiFi, false); err != nil {
+	if err := reload(kindWiFi, false, false); err != nil {
 		log.Print(err)
 	}
 }

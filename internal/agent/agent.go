@@ -82,6 +82,8 @@ type Agent struct {
 	multi      bool     // the model has three internet connections
 	wanNames   []string // see tendWANs
 	wanDevs    string
+	vpns       []string // see tendVPN
+	vpnUp      time.Time
 	wake       chan struct{}
 	rebooting  bool
 	installing bool
@@ -393,10 +395,19 @@ func (a *Agent) Run(ctx context.Context) {
 		a.tendWiFi(s)
 		a.tendServices(s)
 		a.tendWANs(s)
+		a.tendVPN(s)
 		wait := interval
 		for _, l := range ls {
 			if d := a.step(ctx, l); d > 0 {
 				wait = min(wait, d)
+			}
+			a.mu.Lock()
+			down := l == a.gw && l.session != nil && !l.connected && a.trialOf(l)
+			a.mu.Unlock()
+			if down {
+				// The others have the same problem, and each costs time.
+				wait = 5 * time.Second
+				break
 			}
 		}
 		select {
@@ -424,6 +435,9 @@ func (a *Agent) checkFirewall() {
 		log.Print(err)
 	}
 }
+
+// trialOf says if a change is in progress that does not need another link.
+func (a *Agent) trialOf(l *link) bool { return a.trial == nil || a.trial.Kind == l.kind }
 
 func (a *Agent) step(ctx context.Context, l *link) time.Duration {
 	a.mu.Lock()
@@ -651,7 +665,7 @@ func (a *Agent) Hold(ctx context.Context) (release func(), err error) {
 		a.mu.Unlock()
 	}
 	set(true)
-	ctx, cancel := context.WithTimeout(ctx, trialTime+time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, vpnTrialTime+time.Minute)
 	defer cancel()
 	for {
 		a.mu.Lock()
@@ -771,7 +785,7 @@ func (a *Agent) checkTrial(l *link, good bool) {
 		if l == a.gw {
 			a.refreshWiFi()
 		}
-	case time.Since(t.begun) > trialTime:
+	case time.Since(t.begun) > t.limit:
 		a.trial, l.badCfg = nil, t.CfgVersion
 		if len(missing) > 0 {
 			log.Printf("%s: these networks are not on the air: %q", l.kind, missing)
@@ -839,7 +853,7 @@ func (a *Agent) poke() {
 	}
 }
 
-var errBusy = errors.New("a change is in progress, try again in two minutes")
+var errBusy = errors.New("a change is in progress, try again in four minutes")
 
 // Configure saves new settings and applies them.
 func (a *Agent) Configure(s Settings) error {

@@ -69,8 +69,11 @@ func exists(p string) bool {
 // trialTime is how long a change has to prove that the controller is still
 // reachable. Wi-Fi and the DHCP client on the WAN can need a minute.
 const (
-	trialTime  = 2 * time.Minute
-	settleTime = 12 * time.Second
+	trialTime = 2 * time.Minute
+	// With a VPN client on the router, the controller can be behind it. The VPN
+	// needs time to connect again.
+	vpnTrialTime = 4 * time.Minute
+	settleTime   = 12 * time.Second
 )
 
 // Active is the configuration that the router runs now.
@@ -114,6 +117,7 @@ type Trial struct {
 	CfgVersion string `json:"cfgversion"`
 	HadActive  bool   `json:"had_active"`
 	begun      time.Time
+	limit      time.Duration
 	good       int
 	// ssids are the Wi-Fi networks that must be on the air.
 	ssids []string
@@ -303,12 +307,28 @@ func wildcards(old, now []string) string {
 	return b.String()
 }
 
-// reload starts the services again. With onlyNew, it leaves out the optional
-// services if their settings are the same as before the change.
-func reload(kind string, onlyNew bool) error {
+// reload starts the services again.
+//
+// With onlyNew it leaves the services alone that have no new settings: a restart
+// of the network or the firewall can stop the VPN client of the router. dns says
+// if the DNS settings of this program are new.
+func reload(kind string, onlyNew, dns bool) error {
+	lastReload = time.Now()
+	defer func() { lastReload = time.Now() }()
 	if kind == kindWiFi {
 		_, err := router.Run("wifi")
 		return err
+	}
+	fresh := func(pkgs ...string) bool {
+		return !onlyNew || slices.ContainsFunc(pkgs, func(p string) bool {
+			now, _ := os.ReadFile("/etc/config/" + p)
+			old, _ := os.ReadFile(path("backup/" + p))
+			return string(now) != string(old)
+		})
+	}
+	need := map[string]bool{
+		"system": fresh("system"), "network": fresh("network"),
+		"dnsmasq": dns || fresh("dhcp", "network"), "firewall": fresh("firewall", "network"),
 	}
 	var errs []error
 	for _, c := range [][3]string{
@@ -324,9 +344,7 @@ func reload(kind string, onlyNew bool) error {
 		{"mwan3", "restart", "mwan3"},
 	} {
 		if script := "/etc/init.d/" + c[0]; c[2] != "" {
-			now, _ := os.ReadFile("/etc/config/" + c[2])
-			old, _ := os.ReadFile(path("backup/" + c[2]))
-			if !exists(script) || onlyNew && string(now) == string(old) {
+			if !exists(script) || !fresh(c[2]) {
 				continue
 			}
 			if slices.Contains(multiWAN, c[2]) {
@@ -336,6 +354,8 @@ func reload(kind string, onlyNew bool) error {
 			} else if c[2] != "system" {
 				router.Run(script, "enable")
 			}
+		} else if !need[c[0]] {
+			continue
 		}
 		if _, err := router.Run("/etc/init.d/"+c[0], c[1]); err != nil {
 			errs = append(errs, err)
@@ -392,7 +412,7 @@ func rollback(t Trial) error {
 	if err := copyFile(path("backup/original.json"), path("original.json")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	err := reload(t.Kind, false)
+	err := reload(t.Kind, false, true)
 	os.Remove(path("trial.json"))
 	return err
 }
@@ -428,25 +448,24 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 	if err := batch(l.kind, p.Batch(owned(l.kind))+wildcards(act.Wild, p.Wild)); err != nil {
 		return fail(err)
 	}
-	if l != a.ap {
-		writeDNS(p.Run.DNSMasq)
-	}
-	if err := reload(l.kind, true); err != nil {
+	dns := l != a.ap && writeDNS(p.Run.DNSMasq)
+	if err := reload(l.kind, true, dns); err != nil {
 		log.Printf("restart of services: %v", err)
 	}
 	if l != a.ap {
 		a.serve(p.Run)
-		if !hooked() {
-			// The script of the firewall did not load them.
-			if _, err := Firewall(); err != nil {
-				log.Print(err)
-			}
+		// The firewall does not always restart, and its script can fail.
+		if _, err := Firewall(); err != nil {
+			log.Print(err)
 		}
 		if !hooked() {
 			return fail(fmt.Errorf("the firewall rules did not load"))
 		}
 	}
-	t.begun = time.Now()
+	t.begun, t.limit = time.Now(), trialTime
+	if len(a.vpns) > 0 {
+		t.limit = vpnTrialTime
+	}
 	if l == a.ap {
 		a.setRun(p.WiFi)
 		if a.last != nil && len(a.last.wifi) > 0 && !basicOnly(version) {
@@ -495,7 +514,7 @@ func Restore(kind string) error {
 		dropTunnels(nil)
 		dropPolicy(nil)
 	}
-	err := reload(kind, false)
+	err := reload(kind, false, true)
 	if kind == kindWiFi {
 		dropKeyFiles("")
 	}

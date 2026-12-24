@@ -32,3 +32,13 @@ func TestARP(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+func TestVPN(t *testing.T) {
+	c := Net{Name: "wgclient1", Proto: "wgclient", Up: true, Gateway: "0.0.0.0"}
+	if _, wan := Pick([]Net{{Name: "lan"}, c, {Name: "wwan", Up: true, Gateway: "10.0.0.1", metric: 20}}); wan.Name != "wwan" {
+		t.Errorf("the VPN is not the internet connection: %+v", wan)
+	}
+	if !c.VPNClient() || (Net{Name: "wgserver", Proto: "wgserver"}).VPNClient() || (Net{Name: "wwan", Proto: "dhcp"}).VPN() {
+		t.Error("the VPN names are not correct")
+	}
+}

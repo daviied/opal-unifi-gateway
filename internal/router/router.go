@@ -102,6 +102,16 @@ type ifaceDump struct {
 	} `json:"interface"`
 }
 
+var vpnNames = regexp.MustCompile(`^(wg|ovpn)(client|server)|^(wireguard|openvpn|tailscale|zerotier)`)
+
+// VPN says if this is a VPN from the page of the router.
+func (n Net) VPN() bool { return vpnNames.MatchString(n.Name) || vpnNames.MatchString(n.Proto) }
+
+// VPNClient says if this is the client of such a VPN.
+func (n Net) VPNClient() bool {
+	return n.VPN() && !strings.Contains(n.Name, "server") && !strings.Contains(n.Proto, "server")
+}
+
 func parseDump(b []byte) ([]Net, error) {
 	var d ifaceDump
 	if err := json.Unmarshal(b, &d); err != nil {
@@ -143,6 +153,9 @@ func Nets() ([]Net, error) {
 func Pick(nets []Net) (lan, wan Net) {
 	found := false
 	for _, n := range nets {
+		if n.VPN() {
+			continue // it can have a default route, but it is not the internet port
+		}
 		if n.Name == "lan" {
 			lan = n
 			continue

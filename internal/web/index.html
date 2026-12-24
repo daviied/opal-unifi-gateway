@@ -66,7 +66,7 @@ function list(e,a){e.replaceChildren(...(a||[]).map(t=>{const l=document.createE
 function word(l,model,on){
  if(!l.connected)return['Not connected','bad',l.error||'Connecting…'];
  if(!l.adopted)return['Ready to adopt','warn','Open your site in UniFi Network, then UniFi Devices, and adopt the '+model+'.'];
- if(l.trial)return['Testing new settings','warn','If the Opal cannot reach UniFi in two minutes, the old settings come back.'];
+ if(l.trial)return['Testing new settings','warn','If the Opal cannot reach UniFi in two minutes (four with a VPN client), the old settings come back.'];
  return['Online in UniFi','ok',on]}
 function put(a,b,w){$(a).textContent=w[0];$(a).className=w[1];$(b).textContent=w[2]}
 function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.settings;
