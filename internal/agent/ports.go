@@ -54,7 +54,7 @@ func newPortsSession(a *Agent, st *inform.SessionState, url, host string) *infor
 
 // lanPorts reads the state of the LAN sockets. If the switch does not tell it,
 // known is false and each port shows the state of the LAN device.
-func lanPorts(lan router.Counters) (out []router.Port, known bool) {
+func lanPorts(lan router.Counters) (out []router.Port, known bool, again func() []router.Port) {
 	f, err := Facts(Settings{})
 	var ids []string
 	if err == nil && f.Switch != nil {
@@ -73,7 +73,20 @@ func lanPorts(lan router.Counters) (out []router.Port, known bool) {
 		}
 		known = known && ok
 	}
-	return out, known
+	if !known {
+		return out, false, nil
+	}
+	return out, true, func() []router.Port {
+		l := make([]router.Port, len(out))
+		for i := range l {
+			p, ok := router.SwitchPort(f.Switch.Device, ids[i])
+			if !ok {
+				return nil
+			}
+			l[i] = p
+		}
+		return l
+	}
 }
 
 // WatchPorts prints what the switch tells while the user moves a cable.

@@ -39,6 +39,7 @@ const usage = `opal-unifi - show and control this router in UniFi
   opal-unifi firewall            load the UniFi firewall rules again
   opal-unifi ports               show the state of the switch ports for one minute
   opal-unifi wifi                show the Wi-Fi clients that the router reports
+  opal-unifi watch               show for one minute how Wi-Fi devices join and leave
   opal-unifi wan                 show how the router selects its internet connection
   opal-unifi version
 `
@@ -74,6 +75,8 @@ func main() {
 		err = agent.WatchPorts(os.Stdout, time.Minute)
 	case "wifi":
 		err = agent.ShowWiFi(os.Stdout)
+	case "watch":
+		err = agent.WatchWiFi(os.Stdout, time.Minute)
 	case "wan":
 		err = router.ShowSources(os.Stdout)
 	case "version":

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +23,8 @@ const (
 	// for more than this part of the time.
 	cycleLoad = 4
 	maxCycle  = 10 * time.Second
-	watchTime = 2 * time.Second
+	maxWait   = 30 * time.Second
+	watchTime = time.Second
 	pingTime  = 9 * time.Second // the statistics of an hour count on this
 )
 
@@ -31,16 +33,26 @@ func cycle(took time.Duration) time.Duration {
 	return min(max(interval, took*cycleLoad), maxCycle)
 }
 
+// wanted gives the time to the next report that the controller asked for. A
+// device that is later than this shows as offline.
+func (l *link) wanted() time.Duration {
+	if l.every == 0 {
+		return maxCycle
+	}
+	return min(max(l.every, interval), maxWait)
+}
+
 // present leaves out the devices that are not there anymore. ask gets the
 // addresses that must prove that they are there: if a device does not answer,
 // the system removes it from the ARP table some seconds later.
 func present(clients []router.Client, seen map[string]router.Seen, wifi []router.VAP, ports []router.Port, portsKnown bool) (out []router.Client, ask []string) {
 	onAir := map[string]bool{}
+	guess := map[string]bool{}
 	vap := map[string]bool{}
 	for _, v := range wifi {
 		vap[v.IfName] = true
 		for _, st := range v.Stations {
-			onAir[st.MAC] = true
+			onAir[st.MAC], guess[st.MAC] = true, st.Guess
 		}
 	}
 	noCable := portsKnown
@@ -50,8 +62,8 @@ func present(clients []router.Client, seen map[string]router.Seen, wifi []router
 	for _, c := range clients {
 		e, ok := seen[c.MAC]
 		switch {
-		case onAir[c.MAC]:
-		case ok && vap[apPort(e.Port, vap)]:
+		case onAir[c.MAC] && !guess[c.MAC]:
+		case ok && !onAir[c.MAC] && vap[apPort(e.Port, vap)]:
 			continue
 		case ok && isWired(e.Port) && noCable:
 			continue
@@ -107,14 +119,31 @@ func localDevices(lan router.Net, nets []router.Net) map[string]bool {
 	return devs
 }
 
-// rest waits for the next cycle. It stops early if a device comes or goes, so
+// busyRate is the traffic, in bytes for each second, that UniFi must see soon.
+const busyRate = 20000
+
+// busy says if the devices have traffic.
+func (s *sample) busy() bool {
+	var n int64
+	for ip, b := range s.traffic {
+		o := s.before[ip]
+		n += b.Down - o.Down + b.Up - o.Up
+	}
+	return s.before != nil && float64(n) > busyRate*s.delta
+}
+
+// rest waits for the next cycle. It stops early if there is something new, so
 // that UniFi knows it at once.
-func (a *Agent) rest(ctx context.Context, wait time.Duration, devs map[string]bool) {
+func (a *Agent) rest(ctx context.Context, wait time.Duration, s *sample, live bool) {
+	devs := localDevices(s.lan, s.nets)
+	begin := time.Now()
 	end := time.After(wait)
 	t := time.NewTicker(watchTime)
 	defer t.Stop()
 	old := devices(devs)
-	for {
+	c := router.Device(s.wan.Device)
+	bytes, at := c.RxBytes+c.TxBytes, begin
+	for i := 1; ; i++ {
 		select {
 		case <-ctx.Done():
 			return
@@ -122,11 +151,56 @@ func (a *Agent) rest(ctx context.Context, wait time.Duration, devs map[string]bo
 			return
 		case <-a.wake:
 			return
+		case <-a.airChange:
+			a.quickAir(ctx, s, devs)
+			return
 		case <-t.C:
-			if devices(devs) != old {
+		}
+		if devices(devs) != old {
+			return
+		}
+		if i%2 == 0 && s.links != nil {
+			if l := s.links(); l != nil && !slices.Equal(l, s.ports) {
 				return
 			}
 		}
+		if live && s.wan.Device != "" {
+			c, now := router.Device(s.wan.Device), time.Now()
+			n := c.RxBytes + c.TxBytes
+			if float64(n-bytes) > busyRate*now.Sub(at).Seconds() && now.Sub(begin) >= interval {
+				return
+			}
+			bytes, at = n, now
+		}
+	}
+}
+
+// quickAir tells UniFi that a device left the Wi-Fi, before the full reading.
+func (a *Agent) quickAir(ctx context.Context, s *sample, devs map[string]bool) {
+	time.Sleep(200 * time.Millisecond) // the lists of the driver come later
+	a.mu.Lock()
+	on := a.settings.WiFi
+	a.mu.Unlock()
+	if !on {
+		return
+	}
+	q := *s
+	q.wifi = router.WiFi(bridges(devs))
+	dropGone(q.wifi, s.clients)
+	a.tellLeft(ctx, &q)
+}
+
+// dropGone removes the devices from the Wi-Fi that only the bridge knows, and
+// that do not answer anymore.
+func dropGone(wifi []router.VAP, clients []router.Client) {
+	here := map[string]bool{}
+	for _, c := range clients {
+		here[c.MAC] = true
+	}
+	for i := range wifi {
+		wifi[i].Stations = slices.DeleteFunc(wifi[i].Stations, func(st router.Station) bool {
+			return st.Guess && !here[st.MAC] && st.Inactive > (2*quiet).Milliseconds()
+		})
 	}
 }
 

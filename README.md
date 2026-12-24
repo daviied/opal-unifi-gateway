@@ -69,7 +69,7 @@ The topology can show the internet traffic of each client (**Show Internet Traff
 
 A device that disconnects goes away in UniFi after some seconds. The exception is a device behind your own switch: its port on the Opal stays active, and UniFi keeps the device for some minutes.
 
-The Opal reports to UniFi each 3 seconds. This uses about 120 MB of data for each day, and more with many devices. With **Use less data for the link to UniFi** on the Opal page, it reports each 10 seconds and uses about 40 MB.
+The Opal reports to UniFi only as often as UniFi asks for it, each 10 to 14 seconds. It needs this, or it shows the Opal as offline. If a device connects or disconnects, the Opal reports it at once. The reports use about 40 MB of data for each day. With **Show the internet traffic faster in UniFi** on the Opal page, the Opal reports each 3 seconds while devices have traffic. If a Wi-Fi device goes away late, run `opal-unifi watch` on the Opal while you connect and disconnect it.
 
 A port shows as active in UniFi when a cable with a device is connected. The Opal page shows the same state. To see what the switch reports while you move a cable, run `opal-unifi ports` on the Opal.
 

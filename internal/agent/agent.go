@@ -47,6 +47,7 @@ type link struct {
 	bad400     int
 	connected  bool
 	lastGood   time.Time
+	every      time.Duration // the interval that the controller asked for
 	lastError  string
 	applyError string
 	summary    []string
@@ -80,6 +81,7 @@ type Agent struct {
 	history    []bool
 	wanPings   pings
 	pinged     time.Time
+	airChange  chan struct{}   // a device joins or leaves the Wi-Fi
 	onAir      map[string]seat // see tellLeft
 	notice     map[string]any  // goes with the next report of the access point
 	multi      bool            // the model has three internet connections
@@ -167,12 +169,13 @@ func resolve(raw string) (string, error) {
 
 func New() (*Agent, error) {
 	a := &Agent{
-		settings: LoadSettings(),
-		client:   &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}},
-		wake:     make(chan struct{}, 1),
-		gw:       &link{kind: kindGateway, state: "state.json", active: "active.json"},
-		ap:       &link{kind: kindWiFi, state: "state-ap.json", active: "active-ap.json"},
-		sw:       &link{kind: kindPorts, state: "state-ports.json", active: "active-ports.json"},
+		settings:  LoadSettings(),
+		client:    &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}},
+		wake:      make(chan struct{}, 1),
+		airChange: make(chan struct{}, 1),
+		gw:        &link{kind: kindGateway, state: "state.json", active: "active.json"},
+		ap:        &link{kind: kindWiFi, state: "state-ap.json", active: "active-ap.json"},
+		sw:        &link{kind: kindPorts, state: "state-ports.json", active: "active-ports.json"},
 	}
 	a.leds = loadLEDs()
 	var m model
@@ -319,7 +322,7 @@ func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *s
 		kinds = append(kinds, kindPorts)
 	}
 	s.addrs = addresses(s, kinds, want)
-	s.ports, s.portsKnown = lanPorts(s.lanC)
+	s.ports, s.portsKnown, s.links = lanPorts(s.lanC)
 	seen := bridges(devs)
 	if wifi {
 		s.wifi = router.WiFi(seen)
@@ -327,6 +330,7 @@ func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *s
 	var ask []string
 	s.clients, ask = present(s.clients, seen, s.wifi, s.ports, s.portsKnown)
 	nudge(ask)
+	dropGone(s.wifi, s.clients)
 	var local []netip.Prefix
 	for _, n := range nets {
 		if n.Addr.IsValid() && (n.Name == "lan" || strings.HasPrefix(n.Name, plan.Prefix)) {
@@ -334,6 +338,9 @@ func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *s
 		}
 	}
 	s.traffic = a.traffic.Read(local)
+	if a.last != nil {
+		s.before = a.last.traffic
+	}
 	s.wired = a.learner.place(s.at, s.ports, seen, s.clients)
 	return s
 }
@@ -347,6 +354,18 @@ func bridges(devs map[string]bool) map[string]router.Seen {
 		}
 	}
 	return seen
+}
+
+// WatchWiFi prints how the sources see a device that joins or leaves.
+func WatchWiFi(w io.Writer, d time.Duration) error {
+	nets, err := router.Nets()
+	if err != nil {
+		return err
+	}
+	lan, _ := router.Pick(nets)
+	devs := localDevices(lan, nets)
+	router.WatchWiFi(w, d, func() map[string]router.Seen { return bridges(devs) })
+	return nil
 }
 
 // ShowWiFi prints the Wi-Fi clients that each source knows.
@@ -391,10 +410,17 @@ func lanRange(lan router.Net) *dhcpRange {
 // Run informs the controller until ctx stops.
 func (a *Agent) Run(ctx context.Context) {
 	defer a.leave()
+	go router.FollowAir(ctx, func(string) {
+		select {
+		case a.airChange <- struct{}{}:
+		default:
+		}
+	})
+	busy := false
 	for {
 		a.mu.Lock()
 		wifi, ports, multi, oneWAN := a.settings.WiFi, a.settings.Ports && !a.multi, a.multi, a.settings.OneWAN
-		saver := a.settings.LessData
+		live := a.settings.LiveTraffic
 		want := map[string]string{}
 		for _, l := range []*link{a.ap, a.sw} {
 			_, raw := l.current()
@@ -424,10 +450,10 @@ func (a *Agent) Run(ctx context.Context) {
 		a.tendServices(s)
 		a.tendWANs(s)
 		a.tendVPN(s)
-		wait := cycle(took)
-		if saver {
-			wait = maxCycle
-		}
+		was := busy
+		busy = live && s.busy()
+		fast := busy || was
+		wait := maxWait
 		for _, l := range ls {
 			if l == a.ap {
 				a.tellLeft(ctx, s)
@@ -436,6 +462,7 @@ func (a *Agent) Run(ctx context.Context) {
 				wait = min(wait, d)
 			}
 			a.mu.Lock()
+			wait = min(wait, l.wanted())
 			down := l == a.gw && l.session != nil && !l.connected && a.trialOf(l)
 			a.mu.Unlock()
 			if down {
@@ -444,7 +471,10 @@ func (a *Agent) Run(ctx context.Context) {
 				break
 			}
 		}
-		if a.rest(ctx, wait, localDevices(s.lan, s.nets)); ctx.Err() != nil {
+		if fast {
+			wait = min(wait, cycle(took))
+		}
+		if a.rest(ctx, wait, s, live); ctx.Err() != nil {
 			return
 		}
 	}
@@ -586,6 +616,8 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 		if l == a.ap {
 			a.setLED(e.Text)
 		}
+	case inform.EffectInterval:
+		l.every = e.Interval
 	case inform.EffectLocate:
 		a.locate(e.Text == "on")
 	case inform.EffectBlockedSTA:

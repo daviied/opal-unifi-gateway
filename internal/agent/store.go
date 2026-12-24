@@ -71,18 +71,18 @@ func copyFile(from, to string) error {
 
 // Settings are the user's choices, in /etc/config/opal-unifi.
 type Settings struct {
-	Controller string `json:"controller"`
-	Control    bool   `json:"control"`
-	ControlWAN bool   `json:"control_wan"`
-	WiFi       bool   `json:"wifi"`
-	Ports      bool   `json:"ports"`
-	AutoUpdate bool   `json:"auto_update"`
-	SiteTest   bool   `json:"site_test"` // see sitetest.go
-	MultiWAN   bool   `json:"multi_wan"` // see wans.go
-	OneWAN     bool   `json:"one_wan"`   // with MultiWAN, see readOneWAN
-	VPNIn      bool   `json:"vpn_in"`
-	LessData   bool   `json:"less_data"` // report to UniFi less often
-	Route      string `json:"route"`     // to the controller: RouteAuto, RouteVPN or RouteWAN
+	Controller  string `json:"controller"`
+	Control     bool   `json:"control"`
+	ControlWAN  bool   `json:"control_wan"`
+	WiFi        bool   `json:"wifi"`
+	Ports       bool   `json:"ports"`
+	AutoUpdate  bool   `json:"auto_update"`
+	SiteTest    bool   `json:"site_test"` // see sitetest.go
+	MultiWAN    bool   `json:"multi_wan"` // see wans.go
+	OneWAN      bool   `json:"one_wan"`   // with MultiWAN, see readOneWAN
+	VPNIn       bool   `json:"vpn_in"`
+	LiveTraffic bool   `json:"live_traffic"` // report often during traffic
+	Route       string `json:"route"`        // to the controller: RouteAuto, RouteVPN or RouteWAN
 }
 
 func uciGet(key string) (string, bool) {
@@ -96,7 +96,7 @@ func LoadSettings() Settings {
 	if route != RouteVPN && route != RouteWAN {
 		route = RouteAuto
 	}
-	return Settings{Route: route, Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1", Ports: get("ports") == "1", AutoUpdate: get("auto_update") == "1", SiteTest: get("site_test") == "1", MultiWAN: get("multi_wan") == "1", OneWAN: get("one_wan") == "1", VPNIn: get("vpn_in") == "1", LessData: get("less_data") == "1"}
+	return Settings{Route: route, Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1", Ports: get("ports") == "1", AutoUpdate: get("auto_update") == "1", SiteTest: get("site_test") == "1", MultiWAN: get("multi_wan") == "1", OneWAN: get("one_wan") == "1", VPNIn: get("vpn_in") == "1", LiveTraffic: get("live_traffic") == "1"}
 }
 
 func (s Settings) Save() error {
@@ -128,7 +128,7 @@ func (s Settings) Save() error {
 		"'\nset opal-unifi.main.multi_wan='"+b(s.MultiWAN)+
 		"'\nset opal-unifi.main.one_wan='"+b(s.OneWAN)+
 		"'\nset opal-unifi.main.vpn_in='"+b(s.VPNIn)+
-		"'\nset opal-unifi.main.less_data='"+b(s.LessData)+
+		"'\nset opal-unifi.main.live_traffic='"+b(s.LiveTraffic)+
 		"'\nset opal-unifi.main.route='"+s.Route+
 		"'\ncommit opal-unifi\n", "uci", "batch")
 	return err

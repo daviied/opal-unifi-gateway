@@ -53,7 +53,8 @@ type Station struct {
 	RxRate, TxRate int64 // kbit/s
 	Inactive       int64 // ms
 	RxPkts, TxPkts int64
-	VLAN           int // from a private password, 0: the network of the Wi-Fi
+	Guess          bool // only the bridge knows it
+	VLAN           int  // from a private password, 0: the network of the Wi-Fi
 }
 
 type wirelessStatus map[string]struct {
@@ -167,14 +168,29 @@ func interfaces() []VAP {
 const bridgeAge = time.Minute
 
 // stations lists the clients of one interface and names the source.
+//
+// If a source of the Wi-Fi itself knew a client before, an empty list from it is
+// the truth. The bridge must not answer then: it keeps a client for some time
+// after it left.
 func stations(dev string, seen map[string]Seen) ([]Station, string) {
 	for _, src := range stationSources(dev, seen) {
+		if goodSource != "" && src.name != goodSource {
+			continue
+		}
 		if s := src.read(); len(s) > 0 {
+			if src.name != bridgeSource {
+				goodSource = src.name
+			}
 			return s, src.name
 		}
 	}
-	return nil, ""
+	return nil, goodSource
 }
+
+const bridgeSource = "bridge"
+
+// goodSource is the first source of the Wi-Fi that had a client.
+var goodSource string
 
 type stationSource struct {
 	name string
@@ -216,11 +232,11 @@ func stationSources(dev string, seen map[string]Seen) []stationSource {
 			}
 			return sorted(out)
 		}},
-		{"bridge", func() []Station {
+		{bridgeSource, func() []Station {
 			var out []Station
 			for m, e := range seen {
 				if e.Port == dev && e.Age < bridgeAge {
-					out = append(out, Station{MAC: m, Inactive: e.Age.Milliseconds()})
+					out = append(out, Station{MAC: m, Inactive: e.Age.Milliseconds(), Guess: true})
 				}
 			}
 			return sorted(out)
@@ -331,15 +347,16 @@ func parseAssocText(s string) []Station {
 	return out
 }
 
+func hide(m string) string {
+	if len(m) != 17 {
+		return m
+	}
+	return "xx:xx:xx:xx" + m[11:]
+}
+
 // ShowWiFi prints what each source tells about the Wi-Fi clients. It hides a
 // part of each address.
 func ShowWiFi(w io.Writer, seen map[string]Seen) {
-	hide := func(m string) string {
-		if len(m) != 17 {
-			return m
-		}
-		return "xx:xx:xx:xx" + m[11:]
-	}
 	vaps := interfaces()
 	fmt.Fprintf(w, "Wi-Fi networks: %d\n", len(vaps))
 	for _, v := range vaps {

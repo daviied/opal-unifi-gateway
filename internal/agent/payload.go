@@ -76,6 +76,8 @@ type sample struct {
 	ports     []router.Port
 	// portsKnown is false if the switch does not tell the state of its ports.
 	portsKnown bool
+	// links reads the state of the LAN ports again.
+	links func() []router.Port
 	// addrs has the own LAN addresses of the access point and the switch.
 	addrs map[string]string
 	// wired has the LAN port index of each device with a cable.
@@ -84,9 +86,10 @@ type sample struct {
 	apMAC string
 	// traffic is the internet traffic of each address.
 	traffic  map[string]router.Bytes
-	siteTest bool // see sitetest.go
-	multi    bool // the model has three internet connections
-	oneWAN   bool // only the first of them is in use
+	before   map[string]router.Bytes // in the last reading
+	siteTest bool                    // see sitetest.go
+	multi    bool                    // the model has three internet connections
+	oneWAN   bool                    // only the first of them is in use
 	wans     []wan
 }
 
