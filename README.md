@@ -18,12 +18,11 @@ UniFi has no "Opal" model, so the program uses the names of similar devices.
 ## Install
 
 1. Connect to the Opal: `ssh root@192.168.8.1`
-2. Download and install the package. This needs a public repository:
+2. Run this command on the Opal:
    ```sh
-   curl -fL -o /tmp/opal-unifi.ipk https://github.com/daviied/opal-unifi-gateway/releases/latest/download/opal-unifi.ipk
-   opkg install /tmp/opal-unifi.ipk
+   curl -fsSL https://raw.githubusercontent.com/daviied/opal-unifi-gateway/main/package/install.sh | sh
    ```
-   You can also download the file on a computer and copy it: `scp -O opal-unifi.ipk root@192.168.8.1:/tmp/`
+   The last line must start with `== OK`. The same command installs a newer version and keeps your settings. If it fails, it shows the reason.
 3. Open `http://192.168.8.1:8089`. Log in with the router password.
 
 The package uses approximately 10 MB of flash.
