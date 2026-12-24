@@ -37,6 +37,7 @@ main() {
 	[ -n "$V" ] && [ -n "$F" ] && [ -n "$H" ] || stop "The release data is not valid."
 	curl -fsSL -o $D/p.ipk "$BASE/$F" || stop "The download of the package failed."
 	[ "$(sha256sum $D/p.ipk | cut -d' ' -f1)" = "$H" ] || stop "The downloaded package is damaged. Try again."
+	[ -f $B ] && cp $B $D/old
 	say "method 1: opkg installs version $V"
 	rm -f $RUN
 	opkg install $D/p.ipk 2>&1
@@ -46,7 +47,6 @@ main() {
 	say "method 2: copy the program of version $V"
 	tar -xzOf $D/p.ipk ./data.tar.gz | tar -xz -C $D/new || stop "The package does not open."
 	[ -x $D/new$B ] || stop "The package has no program."
-	[ -f $B ] && cp $B $D/old
 	$S stop
 	cp $D/new$B $B.new && chmod 755 $B.new && mv $B.new $B || stop "The program could not be copied."
 	mkdir -p /usr/share/opal-unifi
