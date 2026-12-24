@@ -889,7 +889,8 @@ func (a *Agent) Status() Status {
 			Error: l.lastError, ApplyError: l.applyError, Trial: a.trial != nil && a.trial.Kind == l.kind,
 			Summary: l.summary, Skipped: l.skipped}
 	}
-	s := Status{Packages: a.missing(), Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
+	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
+	s.Packages = a.missing() // after the plans above
 	if l := a.last; l != nil {
 		s.LAN, s.WAN, s.WANName, s.Clients = ipOf(l.lan), ipOf(l.wan), l.wan.Name, len(l.clients)
 		if l.portsKnown {
