@@ -312,6 +312,7 @@ func (a *Agent) Run(ctx context.Context) {
 			}
 		}
 		a.mu.Unlock()
+		a.checkFirewall()
 		wait := interval
 		for _, l := range ls {
 			if d := a.step(ctx, l); d > 0 {
@@ -324,6 +325,23 @@ func (a *Agent) Run(ctx context.Context) {
 		case <-time.After(wait):
 		case <-a.wake:
 		}
+	}
+}
+
+// checkFirewall loads the UniFi rules again if another program removed them.
+func (a *Agent) checkFirewall() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var act Active
+	if !a.settings.Control || a.trial != nil || !load(a.gw.active, &act) {
+		return
+	}
+	if hooked() {
+		return
+	}
+	log.Print("the UniFi firewall rules are missing, load them again")
+	if _, err := Firewall(); err != nil {
+		log.Print(err)
 	}
 }
 

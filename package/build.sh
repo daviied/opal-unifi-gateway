@@ -26,7 +26,13 @@ echo /etc/config/opal-unifi > "$W/control/conffiles"
 cat > "$W/control/postinst" <<'C'
 #!/bin/sh
 [ -n "$IPKG_INSTROOT" ] && exit 0
-/usr/bin/opal-unifi version >/dev/null 2>&1 || { echo "This package is only for the GL.iNet Opal."; exit 1; }
+# A start can fail when the memory is almost full, so try again.
+i=0
+until E=$(/usr/bin/opal-unifi version 2>&1); do
+	i=$((i + 1))
+	[ $i -lt 6 ] || { echo "The program does not start on this router (made for the GL.iNet Opal): $E" | head -c 600; exit 1; }
+	sleep 3
+done
 /etc/init.d/opal-unifi enable
 /etc/init.d/opal-unifi restart
 echo "Open http://$(uci -q get network.lan.ipaddr):8089"

@@ -3,7 +3,7 @@
 This program makes a GL.iNet Opal (GL-SFT1200) show in UniFi as a gateway. UniFi can then control the Opal. The Opal can be its own site.
 
 > [!WARNING]
-> Nobody has tested this program on a real Opal yet. Tests used OpenWrt 18.06 (the Opal's base system) and a real UniFi OS Server 6.0.24 with Network 10.6.109. Keep the GL.iNet recovery page (U-Boot) in mind before you start.
+> One real Opal uses this program now. There, the settings of the router and the Wi-Fi applied. Most tests used a virtual router with OpenWrt 18.06 (the Opal's base system) and a real UniFi OS Server 6.0.24 with Network 10.6.109. Keep the GL.iNet recovery page (U-Boot) in mind before you start.
 
 In UniFi, the Opal shows as up to three devices:
 
@@ -104,7 +104,7 @@ Open the Opal page and look at **Updates**.
 - **Check for updates** looks for the last release. If there is a newer version, click **Update to ...**.
 - **Install updates automatically** does this each day. It is off by default.
 
-Your settings stay, and the network continues to operate. If the new version does not start in one minute, the old version comes back. The automatic update does not try that version again.
+Your settings stay, and the network continues to operate. If the new version does not start in two minutes, the old version comes back. The automatic update does not try that version again.
 
 The Opal can download updates only if this repository is public.
 

@@ -46,6 +46,18 @@ func RunInput(input, name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
+// Iptables runs iptables or iptables-restore. Other programs on the router can
+// hold the lock of the firewall, so it waits for them.
+func Iptables(input, name string, args ...string) (string, error) {
+	for i := 0; ; i++ {
+		out, err := RunInput(input, name, args...)
+		if err == nil || i == 20 || !strings.Contains(err.Error(), "xtables lock") {
+			return out, err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
 // Net is one logical OpenWrt interface.
 type Net struct {
 	Name    string // UCI section, "lan"

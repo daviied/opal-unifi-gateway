@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -85,10 +86,17 @@ func run() error {
 	}
 	u := update.New(version, updateURL)
 	go u.Run(ctx, a.AutoUpdate)
-	srv := &http.Server{Addr: ":8089", Handler: web.NotWAN(a, web.Handler(a, u)), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: web.NotWAN(a, web.Handler(a, u)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		// The agent is more important than its page, so it continues.
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		ln, err := net.Listen("tcp", ":8089")
+		if err == nil {
+			if err := u.Running(); err != nil {
+				log.Print(err)
+			}
+			err = srv.Serve(ln)
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("settings page: %v", err)
 		}
 	}()

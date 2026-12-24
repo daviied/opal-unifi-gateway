@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,7 +32,10 @@ const (
 	retry      = time.Hour
 	maxSize    = 20 << 20
 
-	packageFile = "/tmp/opal-unifi-update.ipk"
+	// The Opal has little memory, and /tmp is in memory.
+	packageFile = "/etc/opal-unifi/update.ipk"
+	// runningFile holds the version that operates now.
+	runningFile = "/var/run/opal-unifi.version"
 	// failedFile holds the version that did not start. The automatic update
 	// does not try it again.
 	failedFile = "/etc/opal-unifi/update-failed"
@@ -79,6 +83,11 @@ func New(version, base string) *Updater {
 		}
 	}
 	return u
+}
+
+// Running tells the installation script that this version operates.
+func (u *Updater) Running() error {
+	return os.WriteFile(runningFile, []byte(u.version+"\n"), 0o644)
 }
 
 func (u *Updater) Status() Status {
@@ -197,6 +206,9 @@ func (u *Updater) download(ctx context.Context, m Manifest, to string) error {
 		return err
 	}
 	defer b.Close()
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
 	os.Remove(to)
 	f, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -219,7 +231,7 @@ func (u *Updater) download(ctx context.Context, m Manifest, to string) error {
 // install runs the script in its own session, because the script stops the
 // service that this program is.
 func (u *Updater) install(version string) error {
-	c := exec.Command("/bin/sh", "-c", installScript, "opal-unifi-update", packageFile, version, failedFile)
+	c := exec.Command("/bin/sh", "-c", installScript, "opal-unifi-update", packageFile, version, failedFile, u.version, runningFile)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
 		return err

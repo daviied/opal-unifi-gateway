@@ -273,7 +273,7 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 		log.Printf("restart of services: %v", err)
 	}
 	if l != a.ap {
-		if _, err := router.Run("iptables", "-S", "ufi_blocked"); err != nil {
+		if !hooked() {
 			return fail(fmt.Errorf("the firewall rules did not load"))
 		}
 	}
@@ -323,6 +323,25 @@ func RestoreAll() error {
 	return errors.Join(Restore(kindWiFi), Restore(kindGateway))
 }
 
+func customChains() bool {
+	_, err := router.Iptables("", "iptables", "-S", "forwarding_rule")
+	return err == nil
+}
+
+// hooked says if the firewall of the router uses the UniFi rules.
+func hooked() bool {
+	for _, h := range plan.Hooks(customChains()) {
+		if h[0] != "-I" {
+			continue
+		}
+		// "-I chain 1 -j target" becomes "-C chain -j target".
+		if _, err := router.Iptables("", "iptables", "-C", h[1], h[3], h[4]); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // Firewall loads the UniFi rules. The OpenWrt firewall runs it at each start
 // and reload, so the rules always have the current addresses.
 func Firewall() ([]string, error) {
@@ -349,12 +368,11 @@ func Firewall() ([]string, error) {
 		return nil, err
 	}
 	rules, skipped := plan.Rules(cfg, env, st.Blocked)
-	if _, err := router.RunInput(rules, "iptables-restore", "--noflush"); err != nil {
+	if _, err := router.Iptables(rules, "iptables-restore", "--noflush"); err != nil {
 		return skipped, err
 	}
-	_, err := router.Run("iptables", "-S", "forwarding_rule")
-	for _, h := range plan.Hooks(err == nil) {
-		_, err := router.Run("iptables", h...)
+	for _, h := range plan.Hooks(customChains()) {
+		_, err := router.Iptables("", "iptables", h...)
 		if err != nil && h[0] != "-D" {
 			return skipped, err
 		}
