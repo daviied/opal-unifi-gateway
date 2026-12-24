@@ -26,13 +26,12 @@ echo /etc/config/opal-unifi > "$W/control/conffiles"
 cat > "$W/control/postinst" <<'C'
 #!/bin/sh
 [ -n "$IPKG_INSTROOT" ] && exit 0
-# A start can fail when the memory is almost full, so try again.
-i=0
-until E=$(/usr/bin/opal-unifi version 2>&1); do
-	i=$((i + 1))
-	[ $i -lt 6 ] || { echo "The program does not start on this router (made for the GL.iNet Opal): $E" | head -c 600; exit 1; }
-	sleep 3
-done
+# Do not run the program here. On the Opal it crashes in this script when an
+# update starts it, but it operates as a service.
+case "$(uname -m)" in
+	@MACHINE@) ;;
+	*) echo "This package is only for the GL.iNet Opal."; exit 1 ;;
+esac
 /etc/init.d/opal-unifi enable
 /etc/init.d/opal-unifi restart
 echo "Open http://$(uci -q get network.lan.ipaddr):8089"
@@ -44,9 +43,11 @@ cat > "$W/control/prerm" <<'C'
 /etc/init.d/opal-unifi stop
 /etc/init.d/opal-unifi disable
 # An upgrade keeps the settings. A removal puts the old settings back.
-[ "$1" = upgrade ] || [ "$PKG_UPGRADE" = 1 ] || /usr/bin/opal-unifi restore
+[ "$1" = upgrade ] || [ "$PKG_UPGRADE" = 1 ] || /usr/bin/opal-unifi restore || echo "The old settings did not come back. Run: opal-unifi restore"
 exit 0
 C
+case $ARCH in mips*) M='mips*' ;; *) M='*' ;; esac
+sed -i "s/@MACHINE@/$M/" "$W/control/postinst"
 chmod 755 "$W/control/postinst" "$W/control/prerm"
 echo 2.0 > "$W/debian-binary"
 T="tar --numeric-owner --owner=0 --group=0 --sort=name --mtime=@${SOURCE_DATE_EPOCH:-0} -C"

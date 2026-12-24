@@ -274,6 +274,12 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 	}
 	if l != a.ap {
 		if !hooked() {
+			// The script of the firewall did not load them.
+			if _, err := Firewall(); err != nil {
+				log.Print(err)
+			}
+		}
+		if !hooked() {
 			return fail(fmt.Errorf("the firewall rules did not load"))
 		}
 	}

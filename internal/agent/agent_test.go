@@ -44,3 +44,26 @@ network.ufi_sw20.vlan='3'`
 		t.Error("a LAN without a VLAN tag needs no switch VLAN")
 	}
 }
+
+// The network settings of a real GL-SFT1200.
+func TestFindSwitchOpal(t *testing.T) {
+	s := findSwitch(`network.lan=interface
+network.lan.ifname='eth0.1'
+network.wan.ifname='eth0.2'
+network.@switch[0]=switch
+network.@switch[0].name='switch0'
+network.vlan_lan=switch_vlan
+network.vlan_lan.device='switch0'
+network.vlan_lan.vlan='1'
+network.vlan_lan.ports='1 2 5t'
+network.@switch_port[0]=switch_port
+network.@switch_port[0].port='5'
+network.@switch_port[0].pvid='2'
+network.vlan_wan=switch_vlan
+network.vlan_wan.device='switch0'
+network.vlan_wan.ports='0 5t'
+network.vlan_wan.vlan='2'`, "eth0.1", nil)
+	if s == nil || s.LANKey != "network.vlan_lan" || len(s.LAN()) != 2 || s.Next != 3 || !s.Used[2] {
+		t.Errorf("%+v", s)
+	}
+}
