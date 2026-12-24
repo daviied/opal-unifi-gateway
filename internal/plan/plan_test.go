@@ -74,7 +74,7 @@ func TestFull(t *testing.T) {
 }
 
 func TestSwitchVLAN(t *testing.T) {
-	b, _ := batch(t, "full", Facts{LANDevice: "eth0.1", LANName: "br-lan", Switch: &Switch{"switch0", "1 2 6t", 3}})
+	b, _ := batch(t, "full", Facts{LANDevice: "eth0.1", LANName: "br-lan", Switch: &Switch{Device: "switch0", LANKey: "network.@switch_vlan[0]", Ports: "1 2 6t", Next: 3}})
 	want(t, b, "set network.ufi_20.ifname='eth0.20'\n",
 		"set network.ufi_sw20.vlan='3'\n", "set network.ufi_sw20.vid='20'\n", "set network.ufi_sw20.ports='1t 2t 6t'\n",
 		"set network.ufi_sw30.vlan='4'\n")

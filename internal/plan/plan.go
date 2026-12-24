@@ -58,15 +58,9 @@ type Facts struct {
 	LANDevice string // first device in the LAN bridge: "eth0" or "eth0.1"
 	LANName   string // layer-3 device of the LAN, "br-lan"
 	Switch    *Switch
+	Ports     *Ports // nil: UniFi does not control the LAN ports
 	// ControlWAN permits a change to the internet connection.
 	ControlWAN bool
-}
-
-// Switch is the switch VLAN that holds the LAN ports.
-type Switch struct {
-	Device string // switch0
-	Ports  string // "1 2 6t"
-	Next   int    // first free VLAN index
 }
 
 // Bridge gives the OpenWrt section and device for a UniFi bridge.
@@ -145,6 +139,7 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 	guests := guestNets(c)
 	var corp, guest []string
 	next := 0
+	done := map[int]bool{}
 	if f.Switch != nil {
 		next = f.Switch.Next
 	}
@@ -168,6 +163,11 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 			skip("Network %s: VLAN %d is not valid", id, vid)
 			continue
 		}
+		if f.Switch != nil && f.Switch.Used[vid] {
+			skip("Network %s: the Opal uses VLAN %d itself. Use a different VLAN number", pfx, vid)
+			continue
+		}
+		done[vid] = true
 		sec, _ := Bridge(id, f.LANName)
 		s := Section{Pkg: "network", Name: sec, Type: "interface"}
 		s.opt("type", "bridge")
@@ -182,12 +182,7 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 		s.opt("bridge_empty", "1")
 		p.Sections = append(p.Sections, s)
 		if f.Switch != nil {
-			sw := Section{Pkg: "network", Name: Prefix + "sw" + strconv.Itoa(vid), Type: "switch_vlan"}
-			sw.opt("device", f.Switch.Device)
-			sw.opt("vlan", strconv.Itoa(next))
-			sw.opt("vid", strconv.Itoa(vid))
-			sw.opt("ports", tagged(f.Switch.Ports))
-			p.Sections = append(p.Sections, sw)
+			p.Sections = append(p.Sections, switchVLAN(f.Switch, next, vid, f.Switch.members(vid, f.Ports, true)))
 			next++
 		}
 		nets = append(nets, local{id, sec, pfx})
@@ -200,6 +195,7 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 		}
 	}
 
+	buildPorts(p, f, done, next)
 	buildDHCP(c, p, nets, skip, say)
 	buildDNS(c, p, lanNet, skip, say)
 	buildRoutes(c, p, nets, skip, say)
@@ -210,16 +206,6 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 		p.Options = append(p.Options, Option{Key: "system.@system[0].hostname", Value: h})
 	}
 	return p, nil
-}
-
-func tagged(ports string) string {
-	f := strings.Fields(ports)
-	for i, s := range f {
-		if !strings.HasSuffix(s, "t") {
-			f[i] = s + "t"
-		}
-	}
-	return strings.Join(f, " ")
 }
 
 func hostOK(s string) bool {

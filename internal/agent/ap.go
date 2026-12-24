@@ -18,15 +18,15 @@ const (
 	apVersion = "6.8.2.15592"
 )
 
-// apMAC makes a second identity from the LAN address. The "locally
+// otherMAC makes another identity from the LAN address. The "locally
 // administered" bit makes sure that no real device has it.
-func apMAC(mac string) string {
+func otherMAC(mac string, flip byte) string {
 	hw, err := net.ParseMAC(mac)
 	if err != nil {
 		return mac
 	}
 	hw[0] ^= 0x02
-	hw[5] ^= 0x40
+	hw[5] ^= flip
 	return hw.String()
 }
 
@@ -148,7 +148,7 @@ func wifiFactsFrom(secs []router.Section, f plan.WiFiFacts) plan.WiFiFacts {
 }
 
 func newAPSession(a *Agent, st *inform.SessionState, url, host string) *inform.Session {
-	mac := apMAC(a.mac)
+	mac := otherMAC(a.mac, 0x40)
 	return inform.NewSessionWith(apDescriptor(mac, host+"-wifi"), url,
 		time.Now().Add(-time.Duration(router.Uptime())*time.Second),
 		inform.SessionOptions{

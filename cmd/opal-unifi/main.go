@@ -58,7 +58,7 @@ func main() {
 		}
 	case "restore":
 		s := agent.LoadSettings()
-		s.Control, s.ControlWAN, s.WiFi = false, false, false
+		s.Control, s.ControlWAN, s.WiFi, s.Ports = false, false, false, false
 		err = errors.Join(s.Save(), agent.RestoreAll())
 	case "firewall":
 		var skipped []string

@@ -61,6 +61,7 @@ type sample struct {
 	hostname  string
 	lanDHCP   *dhcpRange
 	wifi      []router.VAP
+	ports     []router.Port
 }
 
 type dhcpRange struct {

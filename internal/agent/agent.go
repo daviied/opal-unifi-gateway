@@ -34,8 +34,8 @@ const (
 	forgottenAfter = 60
 )
 
-// link is the connection of one UniFi device. The Opal has two: the gateway
-// and, if the user wants it, the access point.
+// link is the connection of one UniFi device. The Opal has the
+// gateway and, if the user wants them, the access point and the switch.
 type link struct {
 	kind    string // kindGateway or kindWiFi, also the text in the log
 	state   string // file with the adoption state
@@ -55,6 +55,7 @@ type link struct {
 const (
 	kindGateway = "gateway"
 	kindWiFi    = "wifi"
+	kindPorts   = "ports"
 )
 
 // Agent holds the connection to one controller.
@@ -62,6 +63,7 @@ type Agent struct {
 	mu        sync.Mutex
 	settings  Settings
 	gw, ap    *link
+	sw        *link
 	client    *http.Client
 	meter     router.Meter
 	mac       string
@@ -73,21 +75,35 @@ type Agent struct {
 }
 
 func (a *Agent) links() []*link {
-	if a.settings.WiFi {
-		return []*link{a.gw, a.ap}
+	ls := []*link{a.gw}
+	if a.settings.Ports {
+		ls = append(ls, a.sw)
 	}
-	return []*link{a.gw}
+	if a.settings.WiFi {
+		ls = append(ls, a.ap)
+	}
+	return ls
 }
 
 func (a *Agent) link(kind string) *link {
-	if kind == kindWiFi {
+	switch kind {
+	case kindWiFi:
 		return a.ap
+	case kindPorts:
+		return a.sw
 	}
 	return a.gw
 }
 
 // controls says if UniFi may change what this link is for.
 func (a *Agent) controls(l *link) bool { return l == a.ap || a.settings.Control }
+
+// waits says if a link must wait for the gateway. The LAN ports use the networks
+// that the gateway makes.
+func (a *Agent) waits(l *link) bool {
+	var act Active
+	return l == a.sw && a.settings.Control && !load(a.gw.active, &act)
+}
 
 // NormalizeURL accepts "192.168.1.5", "host:8080" or a full inform URL.
 func NormalizeURL(s string) (string, error) {
@@ -135,6 +151,7 @@ func New() (*Agent, error) {
 		wake:     make(chan struct{}, 1),
 		gw:       &link{kind: kindGateway, state: "state.json", active: "active.json"},
 		ap:       &link{kind: kindWiFi, state: "state-ap.json", active: "active-ap.json"},
+		sw:       &link{kind: kindPorts, state: "state-ports.json", active: "active-ports.json"},
 	}
 	var t Trial
 	if load("trial.json", &t) {
@@ -193,6 +210,10 @@ func (a *Agent) start(l *link) error {
 		l.session = newAPSession(a, &st, u, host)
 		return nil
 	}
+	if l == a.sw {
+		l.session = newPortsSession(a, &st, u, host)
+		return nil
+	}
 	l.session = inform.NewSessionWith(descriptor(a.mac, "", host), u,
 		time.Now().Add(-time.Duration(router.Uptime())*time.Second),
 		inform.SessionOptions{
@@ -208,7 +229,7 @@ func (a *Agent) start(l *link) error {
 	return nil
 }
 
-func (a *Agent) read(wifi bool) *sample {
+func (a *Agent) read(wifi, ports bool) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -244,6 +265,9 @@ func (a *Agent) read(wifi bool) *sample {
 	if wifi {
 		s.wifi = router.WiFi()
 	}
+	if ports {
+		s.ports = lanPorts(s.lanC)
+	}
 	return s
 }
 
@@ -274,9 +298,9 @@ func lanRange(lan router.Net) *dhcpRange {
 func (a *Agent) Run(ctx context.Context) {
 	for {
 		a.mu.Lock()
-		wifi := a.settings.WiFi
+		wifi, ports := a.settings.WiFi, a.settings.Ports
 		a.mu.Unlock()
-		s := a.read(wifi)
+		s := a.read(wifi, ports)
 		a.mu.Lock()
 		a.last = s
 		ls := a.links()
@@ -423,6 +447,9 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 
 // takePending handles a new configuration from the controller.
 func (a *Agent) takePending(l *link) {
+	if a.waits(l) {
+		return
+	}
 	ver, raw, ok := l.session.Pending()
 	if !ok {
 		// UniFi does not send a configuration again that it thinks is in
@@ -446,6 +473,14 @@ func (a *Agent) takePending(l *link) {
 	a.apply(l, raw, ver)
 }
 
+func buildGateway(raw string, f plan.Facts) (*plan.Plan, error) {
+	c, err := udapi.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return plan.Build(c, f)
+}
+
 // plan calculates the changes for a configuration.
 func (a *Agent) plan(l *link, raw string) (*plan.Plan, error) {
 	if l == a.ap {
@@ -459,15 +494,18 @@ func (a *Agent) plan(l *link, raw string) (*plan.Plan, error) {
 		}
 		return plan.BuildWiFi(c, f)
 	}
-	c, err := udapi.Parse(raw)
-	if err != nil {
-		return nil, err
+	if l == a.sw {
+		return a.planPorts(raw)
 	}
 	f, err := Facts(a.settings)
 	if err != nil {
 		return nil, err
 	}
-	p, err := plan.Build(c, f)
+	p, err := buildGateway(raw, f)
+	if err != nil {
+		return nil, err
+	}
+	c, err := udapi.Parse(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -581,7 +619,7 @@ func (a *Agent) Configure(s Settings) error {
 	a.settings = s
 	defer a.poke()
 	if old.Controller != s.Controller {
-		a.gw.session, a.ap.session = nil, nil
+		a.gw.session, a.ap.session, a.sw.session = nil, nil, nil
 	}
 	if old.WiFi && !s.WiFi {
 		if err := Restore(kindWiFi); err != nil {
@@ -590,12 +628,20 @@ func (a *Agent) Configure(s Settings) error {
 		a.ap.session, a.ap.summary, a.ap.skipped, a.ap.applyError = nil, nil, nil, ""
 	}
 	if old.Control && !s.Control {
-		a.gw.badCfg, a.gw.applyError = "", ""
+		a.gw.badCfg, a.gw.applyError, a.sw.badCfg, a.sw.applyError = "", "", "", ""
 		err := Restore(kindGateway)
 		a.refreshWiFi()
 		return err
 	}
-	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN) {
+	portsOff := old.Ports && !s.Ports
+	if portsOff {
+		os.Remove(path(a.sw.active))
+		a.sw.session, a.sw.summary, a.sw.skipped, a.sw.applyError, a.sw.badCfg = nil, nil, nil, "", ""
+		if err := a.releasePorts(); err != nil {
+			return err
+		}
+	}
+	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || portsOff) {
 		a.gw.badCfg = ""
 		a.reapply(a.gw)
 	} else {
@@ -659,6 +705,7 @@ func (a *Agent) Forget() error {
 	}
 	a.gw.forget()
 	a.ap.forget()
+	a.sw.forget()
 	a.poke()
 	return nil
 }
@@ -687,6 +734,7 @@ type Status struct {
 	Settings Settings   `json:"settings"`
 	Gateway  LinkStatus `json:"gateway"`
 	WiFi     LinkStatus `json:"wifi"`
+	Ports    LinkStatus `json:"ports"`
 	MAC      string     `json:"mac"`
 	LAN      string     `json:"lan"`
 	WAN      string     `json:"wan"`
@@ -705,7 +753,7 @@ func (a *Agent) Status() Status {
 			Error: l.lastError, ApplyError: l.applyError, Trial: a.trial != nil && a.trial.Kind == l.kind,
 			Summary: l.summary, Skipped: l.skipped}
 	}
-	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), MAC: a.mac}
+	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
 	if l := a.last; l != nil {
 		s.LAN, s.WAN, s.WANName, s.Clients = ipOf(l.lan), ipOf(l.wan), l.wan.Name, len(l.clients)
 	}

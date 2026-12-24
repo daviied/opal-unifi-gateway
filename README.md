@@ -5,12 +5,13 @@ This program makes a GL.iNet Opal (GL-SFT1200) show in UniFi as a gateway. UniFi
 > [!WARNING]
 > Nobody has tested this program on a real Opal yet. Tests used OpenWrt 18.06 (the Opal's base system) and a real UniFi OS Server 6.0.24 with Network 10.6.109. Keep the GL.iNet recovery page (U-Boot) in mind before you start.
 
-In UniFi, the Opal shows as two devices:
+In UniFi, the Opal shows as up to three devices:
 
 | Device in UniFi | What it is |
 | --- | --- |
 | Gateway Lite (UXG Lite) | The router |
 | UAP-AC-Lite | The Wi-Fi. It shows only if you turn on Wi-Fi control. |
+| USW Flex Mini | The two LAN ports. It shows only if you turn on LAN port control. |
 
 UniFi has no "Opal" model, so the program uses the names of similar devices.
 
@@ -36,9 +37,25 @@ The package uses approximately 10 MB of flash.
 5. Turn on **Let UniFi control this router**. Click **Save**.
 6. If you want UniFi Wi-Fi, turn on **Let UniFi control the Wi-Fi**. Click **Save**. Adopt the **UAP-AC-Lite** in the same site.
 
+7. If you want to set the LAN ports in UniFi, turn on **Let UniFi control the LAN ports**. Click **Save**. Adopt the **USW Flex Mini** in the same site.
+
 The Opal must reach TCP port 8080 of the UniFi server. If the server is at a different location, use a VPN between the two. If you open port 8080 to the internet, permit only the address of the Opal.
 
 At adoption, UniFi learns the LAN address and the DHCP range of the Opal. Thus the LAN address stays the same.
+
+## LAN ports
+
+| Port of the USW Flex Mini | On the Opal |
+| --- | --- |
+| 1 and 2 | The two LAN ports |
+| 3 and 4 | Not used |
+| 5 | The connection to the router inside the Opal. Do not change it. |
+
+You can set the native network, the tagged networks, and turn a port off. An "off" port has no traffic, but its light can stay on. Speed, isolation and storm control are not possible.
+
+The WAN port is not in this device and does not change. If the Opal uses a VLAN number for its WAN port, a UniFi network cannot use the same number.
+
+This function uses the switch settings of the Opal. If the program does not find them, the page shows an error and nothing changes.
 
 ## Use as a portable network
 
@@ -63,6 +80,7 @@ For hotel or phone internet, set the repeater or USB connection on the GL.iNet p
 | VLAN networks and guest networks | Yes. Tagged LAN ports are not tested. |
 | Firewall rules, groups, blocked clients | Yes, IPv4 only |
 | Port forwards, static routes, DNS records | Yes |
+| LAN port networks (VLAN), port off | Settings tested with a simulated switch. Not tested on a real Opal. |
 | Wi-Fi names, passwords, WPA2/WPA3, VLAN, channel | Settings tested. Radio not tested. |
 | Internet (WAN) settings | Optional, off by default. PPPoE is not tested live. |
 | Restart from UniFi | Yes |
@@ -92,7 +110,7 @@ The Opal can download updates only if this repository is public.
 
 ## Stop or remove
 
-- Turn off the two control settings to get your old settings back. The Opal continues to show in UniFi.
+- Turn off the control settings to get your old settings back. The Opal continues to show in UniFi.
 - `opkg remove opal-unifi` gives the old settings back and removes the program.
 - `opal-unifi restore` on the command line does the same without the removal.
 

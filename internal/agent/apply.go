@@ -20,6 +20,8 @@ import (
 var packages = map[string][]string{
 	kindGateway: {"network", "dhcp", "firewall", "system"},
 	kindWiFi:    {"wireless"},
+	// The LAN ports are a part of the network plan of the gateway.
+	kindPorts: {"network", "dhcp", "firewall", "system"},
 }
 
 // trialTime is how long a change has to prove that the controller is still
@@ -62,46 +64,51 @@ func Facts(s Settings) (plan.Facts, error) {
 	if err != nil {
 		return f, err
 	}
-	f.Switch = findSwitch(out, f.LANDevice)
+	original := map[string]plan.Option{}
+	load("original.json", &original)
+	f.Switch = findSwitch(out, f.LANDevice, original)
+	var act Active
+	if s.Ports && load(activeFile(kindPorts), &act) {
+		if f.Ports, err = plan.ParsePorts(act.SystemCfg); err != nil {
+			return f, err
+		}
+	}
 	return f, nil
 }
 
 // findSwitch finds the switch VLAN of the LAN device ("eth0.1" is VLAN 1).
-func findSwitch(show, lanDev string) *plan.Switch {
+// original has the settings from before this program changed them.
+func findSwitch(show, lanDev string, original map[string]plan.Option) *plan.Switch {
 	_, tag, ok := strings.Cut(lanDev, ".")
 	if !ok {
 		return nil
 	}
-	sec := map[string]map[string]string{}
-	for _, l := range strings.Split(show, "\n") {
-		k, v, _ := strings.Cut(l, "=")
-		parts := strings.SplitN(k, ".", 3)
-		if len(parts) < 2 || strings.HasPrefix(parts[1], plan.Prefix) {
+	var sw *plan.Switch
+	next, used := 0, map[int]bool{}
+	for _, s := range router.ParseUCI(show) {
+		if s.Type != "switch_vlan" || strings.HasPrefix(s.Name, "network."+plan.Prefix) {
 			continue
 		}
-		v = strings.Trim(v, "'")
-		if len(parts) == 2 && v == "switch_vlan" {
-			sec[parts[1]] = map[string]string{}
-		} else if len(parts) == 3 && sec[parts[1]] != nil {
-			sec[parts[1]][parts[2]] = v
-		}
-	}
-	var sw *plan.Switch
-	next := 0
-	for _, s := range sec {
-		if n, _ := strconv.Atoi(s["vlan"]); n >= next {
+		if n, _ := strconv.Atoi(s.Opts["vlan"]); n >= next {
 			next = n + 1
 		}
-		id := s["vid"]
+		id := s.Opts["vid"]
 		if id == "" {
-			id = s["vlan"]
+			id = s.Opts["vlan"]
 		}
-		if id == tag {
-			sw = &plan.Switch{Device: s["device"], Ports: s["ports"]}
+		if n, err := strconv.Atoi(id); err == nil {
+			used[n] = true
+		}
+		if id == tag && sw == nil {
+			ports := s.Opts["ports"]
+			if o, ok := original[s.Name+".ports"]; ok {
+				ports = o.Value
+			}
+			sw = &plan.Switch{Device: s.Opts["device"], LANKey: s.Name, Ports: ports}
 		}
 	}
 	if sw != nil {
-		sw.Next = next
+		sw.Next, sw.Used = next, used
 	}
 	return sw
 }
@@ -196,8 +203,11 @@ func reload(kind string) error {
 }
 
 func activeFile(kind string) string {
-	if kind == kindWiFi {
+	switch kind {
+	case kindWiFi:
 		return "active-ap.json"
+	case kindPorts:
+		return "active-ports.json"
 	}
 	return "active.json"
 }
@@ -253,13 +263,16 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 	if err := save(l.active, Active{version, raw, p.Wild}); err != nil {
 		return fail(err)
 	}
+	if l.kind == kindPorts {
+		load(activeFile(kindGateway), &act)
+	}
 	if err := batch(l.kind, p.Batch(owned(l.kind))+wildcards(act.Wild, p.Wild)); err != nil {
 		return fail(err)
 	}
 	if err := reload(l.kind); err != nil {
 		log.Printf("restart of services: %v", err)
 	}
-	if l == a.gw {
+	if l != a.ap {
 		if _, err := router.Run("iptables", "-S", "ufi_blocked"); err != nil {
 			return fail(fmt.Errorf("the firewall rules did not load"))
 		}
@@ -296,6 +309,9 @@ func Restore(kind string) error {
 		return err
 	}
 	os.Remove(path(activeFile(kind)))
+	if kind == kindGateway {
+		os.Remove(path(activeFile(kindPorts)))
+	}
 	if err := save("original.json", base); err != nil {
 		return err
 	}

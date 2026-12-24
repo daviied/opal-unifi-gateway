@@ -1,6 +1,10 @@
 package agent
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/daviied/opal-unifi-gateway/internal/plan"
+)
 
 func TestNormalizeURL(t *testing.T) {
 	for in, want := range map[string]string{
@@ -28,11 +32,15 @@ network.@switch_vlan[1].vlan='2'
 network.@switch_vlan[1].ports='0 6t'
 network.ufi_sw20=switch_vlan
 network.ufi_sw20.vlan='3'`
-	s := findSwitch(show, "eth0.1")
-	if s == nil || s.Ports != "1 2 6t" || s.Next != 3 {
+	s := findSwitch(show, "eth0.1", nil)
+	if s == nil || s.Ports != "1 2 6t" || s.Next != 3 || !s.Used[2] || s.Used[3] || s.LANKey != "network.@switch_vlan[0]" {
 		t.Errorf("%+v", s)
 	}
-	if findSwitch(show, "eth0") != nil {
+	old := map[string]plan.Option{"network.@switch_vlan[0].ports": {Value: "3 4 6t"}}
+	if s := findSwitch(show, "eth0.1", old); s.Ports != "3 4 6t" {
+		t.Error("the plan must start from the first settings, not from its own")
+	}
+	if findSwitch(show, "eth0", nil) != nil {
 		t.Error("a LAN without a VLAN tag needs no switch VLAN")
 	}
 }

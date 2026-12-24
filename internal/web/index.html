@@ -37,9 +37,11 @@ p{margin:0 0 12px}
 <label for="ctl">UniFi controller address</label><input id="ctl" type="text" placeholder="192.168.8.50" autocapitalize="off" spellcheck="false" required>
 <label class="sw"><input id="control" type="checkbox"><div>Let UniFi control this router<span>UniFi sets the LAN address, VLANs, DHCP, DNS records, firewall, port forwards and routes. If this is off, UniFi only shows the router.</span></div></label>
 <label class="sw"><input id="wifi" type="checkbox"><div>Let UniFi control the Wi-Fi<span>The Opal shows as a second device, an AP-AC-Lite. Adopt it too. UniFi Wi-Fi networks then replace the ones from the GL.iNet page. A repeater connection stays.</span></div></label>
+<label class="sw"><input id="ports" type="checkbox"><div>Let UniFi control the LAN ports<span>The two LAN ports show as ports 1 and 2 of a USW Flex Mini. Adopt it too. This needs UniFi control of the router. The WAN port does not change.</span></div></label>
 <label class="sw"><input id="cwan" type="checkbox"><div>Let UniFi change the internet connection<span>Keep this off if the Opal gets internet from Wi-Fi (repeater) or USB.</span></div></label>
 <button id="save">Save</button><p id="serr" class="bad" role="alert"></p></section></form>
 <section id="wsec"><h2>Wi-Fi device</h2><p id="wstate" role="status"></p><p id="whelp" class="dim"></p><p id="werr" class="bad" role="alert"></p></section>
+<section id="nsec"><h2>LAN port device</h2><p id="nstate" role="status"></p><p id="nhelp" class="dim"></p><p id="nerr" class="bad" role="alert"></p></section>
 <section id="psec"><h2 id="ptitle"></h2><p id="pnote" class="dim"></p><ul id="plan"></ul></section>
 <section id="ssec"><h2>Not possible on the Opal</h2><p class="dim">UniFi asked for these items. The Opal did not apply them.</p><ul id="skip"></ul></section>
 <section><h2>Updates</h2><p id="uver"></p><p id="uerr" class="bad" role="alert"></p>
@@ -59,13 +61,14 @@ function word(l,model,on){
  if(l.trial)return['Testing new settings','warn','If the Opal cannot reach UniFi in two minutes, the old settings come back.'];
  return['Online in UniFi','ok',on]}
 function put(a,b,w){$(a).textContent=w[0];$(a).className=w[1];$(b).textContent=w[2]}
-function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,c=s.settings;
+function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.settings;
  put('state','help',c.controller?word(g,'Gateway Lite',c.control?'UniFi controls this router.':'UniFi shows this router but does not change it.'):['Not set up','warn','Type the address of your UniFi controller below.']);
  $('aerr').textContent=g.apply_error;$('wsec').hidden=!c.wifi;put('wstate','whelp',word(w,'AP-AC-Lite','UniFi controls the Wi-Fi.'));$('werr').textContent=w.apply_error;
- $('retry').hidden=!((g.apply_error&&c.control)||(w.apply_error&&c.wifi));
+ $('nsec').hidden=!c.ports;put('nstate','nhelp',word(n,'USW Flex Mini',c.control?'UniFi controls the LAN ports.':'Turn on UniFi control of the router. Then the port settings start.'));$('nerr').textContent=n.apply_error;
+ $('retry').hidden=!((g.apply_error&&c.control)||(w.apply_error&&c.wifi)||(n.apply_error&&c.ports&&c.control));
  $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('mac').textContent=s.mac||'–';
- if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi}
- const sum=(g.summary||[]).concat(c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.wifi&&w.skipped||[]);
+ if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports}
+ const sum=(g.summary||[]).concat(c.ports&&n.summary||[],c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.ports&&n.skipped||[],c.wifi&&w.skipped||[]);
  $('psec').hidden=!sum.length;$('ptitle').textContent=c.control?'Set by UniFi':'UniFi wants to set';
  $('pnote').textContent=c.control?'':'The router changes start when you turn on UniFi control. Read the LAN address first.';
  list($('plan'),sum);$('ssec').hidden=!sk.length;list($('skip'),sk);
@@ -78,7 +81,7 @@ $('set').oninput=()=>dirty=true;
 $('set').onsubmit=e=>{e.preventDefault();
  if($('control').checked&&cur&&!cur.settings.control){const l=(cur.gateway.summary||[]).find(x=>x.startsWith('LAN address'));
   if(!confirm('UniFi will now control this router.\n'+(l?l+' (now '+cur.lan+').\n':'')+'Wi-Fi and cable clients can disconnect for a short time. Continue?'))return}
- act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,auto_update:cur.settings.auto_update});dirty=false;draw(s)})};
+ act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,auto_update:cur.settings.auto_update});dirty=false;draw(s)})};
 let chk=false;
 $('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
 $('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent='Downloading…';draw(await api('update/install',{}))});
