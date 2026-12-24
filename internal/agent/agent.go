@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +49,7 @@ type link struct {
 	applyError string
 	summary    []string
 	skipped    []string
+	packages   []string
 }
 
 const (
@@ -60,21 +60,23 @@ const (
 
 // Agent holds the connection to one controller.
 type Agent struct {
-	mu        sync.Mutex
-	settings  Settings
-	gw, ap    *link
-	sw        *link
-	client    *http.Client
-	meter     router.Meter
-	learner   portLearner
-	mac       string
-	last      *sample
-	trial     *Trial
-	run       *wifiRun
-	leds      router.LEDs
-	history   []bool
-	wake      chan struct{}
-	rebooting bool
+	mu         sync.Mutex
+	settings   Settings
+	gw, ap     *link
+	sw         *link
+	client     *http.Client
+	meter      router.Meter
+	learner    portLearner
+	mac        string
+	last       *sample
+	trial      *Trial
+	run        *wifiRun
+	leds       router.LEDs
+	services   *services
+	history    []bool
+	wake       chan struct{}
+	rebooting  bool
+	installing bool
 }
 
 func (a *Agent) links() []*link {
@@ -361,6 +363,7 @@ func (a *Agent) Run(ctx context.Context) {
 		a.mu.Unlock()
 		a.checkFirewall()
 		a.tendWiFi(s)
+		a.tendServices(s)
 		wait := interval
 		for _, l := range ls {
 			if d := a.step(ctx, l); d > 0 {
@@ -570,7 +573,17 @@ func (a *Agent) plan(l *link, raw string) (*plan.Plan, error) {
 		}
 		ver, _ := l.current()
 		f.Basic = basicOnly(ver)
-		return plan.BuildWiFi(c, f)
+		p, err := plan.BuildWiFi(c, f)
+		if err != nil || p.WiFi == nil {
+			return p, err
+		}
+		for _, n := range p.WiFi.Nets {
+			if (n.Down > 0 || n.Up > 0) && !tool("tc") {
+				p.Missing("tc", "Speed limit for Wi-Fi clients")
+				break
+			}
+		}
+		return p, nil
 	}
 	if l == a.sw {
 		return a.planPorts(raw)
@@ -602,7 +615,7 @@ func (l *link) show(p *plan.Plan, err error) {
 		l.applyError = err.Error()
 		return
 	}
-	l.summary, l.skipped = p.Summary, p.Skipped
+	l.summary, l.skipped, l.packages = p.Summary, p.Skipped, p.Packages
 }
 
 func (a *Agent) preview(l *link, raw string) { l.show(a.plan(l, raw)) }
@@ -661,6 +674,7 @@ func (a *Agent) checkTrial(l *link, good bool) {
 			a.run = nil
 		}
 		l.applyError = "The Opal could not reach UniFi with the new settings, so the old settings are back."
+		a.services = nil
 		if err := rollback(*t); err != nil {
 			l.applyError += " " + err.Error()
 			log.Print(err)
@@ -679,7 +693,19 @@ func (a *Agent) refreshWiFi() {
 		return
 	}
 	p, err := a.plan(a.ap, raw)
-	if err == nil && (!slices.Equal(p.Summary, a.ap.summary) || !slices.Equal(p.Skipped, a.ap.skipped)) {
+	if err != nil {
+		return
+	}
+	same := len(owned(kindWiFi)) == len(p.Sections)
+	for _, s := range p.Sections {
+		for _, o := range s.Opts {
+			if o[0] == "network" || o[0] == "ssid" {
+				v, _ := uciGet("wireless." + s.Name + "." + o[0])
+				same = same && v == o[1]
+			}
+		}
+	}
+	if !same {
 		a.apply(a.ap, raw, ver)
 	}
 }
@@ -730,6 +756,7 @@ func (a *Agent) Configure(s Settings) error {
 	}
 	if old.Control && !s.Control {
 		a.gw.badCfg, a.gw.applyError, a.sw.badCfg, a.sw.applyError = "", "", "", ""
+		a.stopServices()
 		err := Restore(kindGateway)
 		a.refreshWiFi()
 		return err
@@ -836,6 +863,8 @@ type LinkStatus struct {
 
 // Status is what the settings page shows.
 type Status struct {
+	// Packages has the OpenWrt packages that the settings in UniFi need.
+	Packages []string   `json:"packages"`
 	Settings Settings   `json:"settings"`
 	Gateway  LinkStatus `json:"gateway"`
 	WiFi     LinkStatus `json:"wifi"`
@@ -860,7 +889,7 @@ func (a *Agent) Status() Status {
 			Error: l.lastError, ApplyError: l.applyError, Trial: a.trial != nil && a.trial.Kind == l.kind,
 			Summary: l.summary, Skipped: l.skipped}
 	}
-	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
+	s := Status{Packages: a.missing(), Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
 	if l := a.last; l != nil {
 		s.LAN, s.WAN, s.WANName, s.Clients = ipOf(l.lan), ipOf(l.wan), l.wan.Name, len(l.clients)
 		if l.portsKnown {

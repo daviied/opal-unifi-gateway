@@ -75,6 +75,12 @@ func newServer(a *agent.Agent, u *update.Updater, check func(string) bool) http.
 		}
 		return status(w)
 	}))
+	m.HandleFunc("POST /api/packages", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
+		if err := a.InstallPackages(); err != nil {
+			return err
+		}
+		return status(w)
+	}))
 	m.HandleFunc("POST /api/forget", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
 		if err := a.Forget(); err != nil {
 			return err

@@ -32,6 +32,7 @@ p{margin:0 0 12px}
 <div id="app" hidden>
 <section><p id="state" role="status"></p><p id="help" class="dim"></p><p id="aerr" class="bad" role="alert"></p>
 <button id="retry" class="alt" hidden>Try again</button>
+<button id="pkg" class="alt" hidden></button>
 <dl><dt>LAN address</dt><dd id="lan"></dd><dt>Internet</dt><dd id="wan"></dd><dt>Clients</dt><dd id="clients"></dd><dt class="lp">LAN port 1</dt><dd class="lp"></dd><dt class="lp">LAN port 2</dt><dd class="lp"></dd><dt>MAC address</dt><dd id="mac"></dd></dl></section>
 <form id="set"><section><h2>Settings</h2>
 <label for="ctl">UniFi controller address</label><input id="ctl" type="text" placeholder="192.168.8.50" autocapitalize="off" spellcheck="false" required>
@@ -69,6 +70,7 @@ function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.setti
  $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('mac').textContent=s.mac||'–';
  const lp=s.lan_ports||[];document.querySelectorAll('.lp').forEach((e,i)=>{const p=lp[i>>1];e.hidden=!p;if(p&&i%2)e.textContent=p.up?'Connected'+(p.speed?', '+p.speed+' Mbit/s':''):'Not connected'});
  if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports}
+ const pk=s.packages||[];$('pkg').hidden=!pk.length;$('pkg').textContent='Install the missing packages: '+pk.join(', ');
  const sum=(g.summary||[]).concat(c.ports&&n.summary||[],c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.ports&&n.skipped||[],c.wifi&&w.skipped||[]);
  $('psec').hidden=!sum.length;$('ptitle').textContent=c.control?'Set by UniFi':'UniFi wants to set';
  $('pnote').textContent=c.control?'':'The router changes start when you turn on UniFi control. Read the LAN address first.';
@@ -87,6 +89,7 @@ let chk=false;
 $('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
 $('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent='Downloading…';draw(await api('update/install',{}))});
 $('auto').onchange=()=>act($('auto'),$('uerr'),async()=>{const on=$('auto').checked;try{draw(await api('settings',{...cur.settings,auto_update:on}))}catch(e){$('auto').checked=!on;throw e}});
+$('pkg').onclick=()=>act($('pkg'),$('aerr'),async()=>draw(await api('packages',{})));
 $('retry').onclick=()=>act($('retry'),$('aerr'),async()=>draw(await api('retry',{})));
 $('forget').onclick=()=>{if(confirm('Reset the UniFi link? First remove the Opal from UniFi. You must then adopt it again.'))act($('forget'),$('serr'),async()=>draw(await api('forget',{})))};
 tick();setInterval(tick,5000);

@@ -51,6 +51,9 @@ type Plan struct {
 	// UniFi asked for that the Opal cannot do.
 	Summary []string
 	Skipped []string
+	// Packages has the OpenWrt packages for the skipped settings.
+	Packages []string
+	Run      Run
 	// WiFi is only for the access point.
 	WiFi *WiFiRun
 }
@@ -61,6 +64,10 @@ type Facts struct {
 	LANName   string // layer-3 device of the LAN, "br-lan"
 	Switch    *Switch
 	Ports     *Ports // nil: UniFi does not control the LAN ports
+	WANPort   string // device of the internet port in the settings: "eth0.2"
+	WANDevice string // device that has the internet connection now
+	// Has says if the router has a tool (see Tools). Nil: it has all.
+	Has func(tool string) bool
 	// ControlWAN permits a change to the internet connection.
 	ControlWAN bool
 }
@@ -201,12 +208,11 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 	buildDHCP(c, p, nets, skip, say)
 	buildDNS(c, p, lanNet, skip, say)
 	buildRoutes(c, p, nets, skip, say)
-	buildWAN(c, p, byID, f, skip, say)
+	buildWAN(c, p, byID, f, done, skip, say)
 	buildFirewall(c, p, corp, guest, skip, say)
 
-	if h := c.System.Hostname; hostOK(h) {
-		p.Options = append(p.Options, Option{Key: "system.@system[0].hostname", Value: h})
-	}
+	buildSystem(c, p, say)
+	buildServices(c, p, nets, corp, guest, f, skip, say)
 	return p, nil
 }
 
@@ -264,6 +270,7 @@ func buildDHCP(c *udapi.Config, p *Plan, nets []local, skip, say sayFn) {
 			if hostOK(d.Domain) {
 				dopts = append(dopts, "15,"+d.Domain)
 			}
+			dopts = append(dopts, dhcpExtra(d, n.section, p, skip, say)...)
 			say("DHCP on %s: %s to %s", n.prefix.Masked(), d.RangeStart, d.RangeStop)
 		}
 		if n.section == "lan" {
@@ -357,6 +364,7 @@ func buildDNS(c *udapi.Config, p *Plan, lan netip.Prefix, skip, say sayFn) {
 		say("DNS alias %s = %s", r.Alias, r.Target)
 	}
 	p.Wild = wild
+	dnsExtra(c, p, skip, say)
 }
 
 func buildRoutes(c *udapi.Config, p *Plan, nets []local, skip, say sayFn) {
@@ -395,7 +403,7 @@ func buildRoutes(c *udapi.Config, p *Plan, nets []local, skip, say sayFn) {
 	}
 }
 
-func buildWAN(c *udapi.Config, p *Plan, byID map[string]udapi.Interface, f Facts, skip, say sayFn) {
+func buildWAN(c *udapi.Config, p *Plan, byID map[string]udapi.Interface, f Facts, done map[int]bool, skip, say sayFn) {
 	if !f.ControlWAN {
 		skip("Internet (WAN) settings: \"Let UniFi change the internet connection\" is off")
 		return
@@ -406,8 +414,24 @@ func buildWAN(c *udapi.Config, p *Plan, byID map[string]udapi.Interface, f Facts
 			p.Options = append(p.Options, Option{Key: "network.wan." + k, Del: true})
 		}
 	}
+	id := WANPort
 	for _, i := range c.Interfaces {
-		if i.PPPoE != nil && i.PPPoE.Interface.ID == WANPort {
+		if i.VLAN == nil || i.VLAN.Interface.ID != WANPort {
+			continue
+		}
+		if err := wanVLAN(p, f, i.VLAN.ID, done); err != nil {
+			skip("Internet (WAN) settings on VLAN %d: %v", i.VLAN.ID, err)
+			return
+		}
+		id = i.Identification.ID
+		say("Internet on VLAN %d", i.VLAN.ID)
+	}
+	if m := byID[WANPort].Identification.MACOverride; macOK(m) {
+		set("macaddr", m)
+		say("The internet port uses the MAC address %s", m)
+	}
+	for _, i := range c.Interfaces {
+		if i.PPPoE != nil && i.PPPoE.Interface.ID == id {
 			set("proto", "pppoe")
 			set("username", i.PPPoE.Username)
 			set("password", i.PPPoE.Password)
@@ -416,12 +440,8 @@ func buildWAN(c *udapi.Config, p *Plan, byID map[string]udapi.Interface, f Facts
 			say("Internet: PPPoE as %s", i.PPPoE.Username)
 			return
 		}
-		if i.VLAN != nil && i.VLAN.Interface.ID == WANPort {
-			skip("Internet (WAN) settings: a VLAN on the internet port is not supported")
-			return
-		}
 	}
-	wan, ok := byID[WANPort]
+	wan, ok := byID[id]
 	if !ok || !wan.Status.Enabled {
 		skip("Internet (WAN) settings: UniFi sent none")
 		return
@@ -484,12 +504,7 @@ func buildFirewall(c *udapi.Config, p *Plan, corp, guest []string, skip, say say
 		}
 		p.Sections = append(p.Sections, s)
 	}
-	fwd := func(src, dst string) {
-		s := Section{Pkg: "firewall", Name: Prefix + src + "_" + dst, Type: "forwarding"}
-		s.opt("src", src)
-		s.opt("dest", dst)
-		p.Sections = append(p.Sections, s)
-	}
+	fwd := func(src, dst string) { p.Sections = append(p.Sections, forwarding(src, dst)) }
 	// UniFi lets normal networks reach each other. The rules of the user go
 	// in front of these zones (see Rules) and can block that.
 	if len(corp) > 0 {
@@ -504,16 +519,7 @@ func buildFirewall(c *udapi.Config, p *Plan, corp, guest []string, skip, say say
 		zone("ufguest", "REJECT", "REJECT", guest)
 		fwd("ufguest", "wan")
 		for _, r := range [][3]string{{"dns", "tcp udp", "53"}, {"dhcp", "udp", "67"}, {"ping", "icmp", ""}} {
-			s := Section{Pkg: "firewall", Name: Prefix + "guest_" + r[0], Type: "rule"}
-			s.opt("name", "UniFi-guest-"+r[0])
-			s.opt("src", "ufguest")
-			s.opt("proto", r[1])
-			if r[2] != "" {
-				s.opt("dest_port", r[2])
-			}
-			s.opt("family", "ipv4")
-			s.opt("target", "ACCEPT")
-			p.Sections = append(p.Sections, s)
+			guestRule(p, r[0], r[1], r[2])
 		}
 	}
 
@@ -602,7 +608,8 @@ func destZone(c *udapi.Config, ip string, corp, guest []string) string {
 
 func wanOnly(sets []string) bool {
 	for _, s := range sets {
-		if !strings.HasSuffix(s, "ADDRv4_"+WANPort) && !strings.HasSuffix(s, "ADDRv4_ppp0") {
+		_, dev, _ := strings.Cut(s, "ADDRv4_")
+		if dev, _, _ = strings.Cut(dev, "."); dev != WANPort && dev != "ppp0" {
 			return false
 		}
 	}

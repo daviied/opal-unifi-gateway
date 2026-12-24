@@ -31,7 +31,7 @@ func chainName(s string) string {
 	return n
 }
 
-var okName = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+var okName = regexp.MustCompile(`^[A-Za-z0-9_.:-]+\+?$`)
 var okPort = regexp.MustCompile(`^[0-9]+([:-][0-9]+)?(,[0-9]+([:-][0-9]+)?)*$`)
 
 // Rules writes the UniFi firewall as input for "iptables-restore --noflush".
@@ -75,6 +75,11 @@ func Rules(c *udapi.Config, e Env, blocked []string) (string, []string) {
 				}
 				if opens(name, r) {
 					r.Target = "ACCEPT"
+				}
+				if name == "WAN_IN" && c.Services.UPnP.Enabled && strings.Contains(r.Description, "Block All Other Traffic") {
+					// The port forwards of UPnP. The OpenWrt firewall
+					// examines them after this chain.
+					fmt.Fprintf(&body, "-A %s -m conntrack --ctstate DNAT -j RETURN\n", chainName(name))
 				}
 				lines, err := ruleLines(r, sets, e, known)
 				if err != nil {
@@ -126,21 +131,27 @@ func ruleLines(r udapi.Rule, sets map[string]udapi.Set, e Env, known map[string]
 	}
 
 	pre := ""
-	dev := func(flag string, id *udapi.ID) error {
+	dev := func(flag string, not bool, id *udapi.ID) error {
 		if id == nil {
 			return nil
 		}
 		d := e.Devices[id.ID]
+		if strings.HasPrefix(id.ID, "wgsrv") || strings.HasPrefix(id.ID, "wgclt") {
+			d = id.ID
+		}
+		if not {
+			flag = "! " + flag
+		}
 		if d == "" || !okName.MatchString(d) {
 			return fmt.Errorf("interface %q is not available", id.ID)
 		}
 		pre += " " + flag + " " + d
 		return nil
 	}
-	if err := dev("-i", r.InInterface); err != nil {
+	if err := dev("-i", r.NotIn, r.InInterface); err != nil {
 		return nil, err
 	}
-	if err := dev("-o", r.OutInterface); err != nil {
+	if err := dev("-o", r.NotOut, r.OutInterface); err != nil {
 		return nil, err
 	}
 	if len(r.ConnectionState) > 0 {

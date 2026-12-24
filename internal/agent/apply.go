@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,10 +19,44 @@ import (
 
 // packages are the UCI files that each link changes.
 var packages = map[string][]string{
-	kindGateway: {"network", "dhcp", "firewall", "system"},
+	kindGateway: {"network", "dhcp", "firewall", "system", "upnpd", "sqm"},
 	kindWiFi:    {"wireless"},
 	// The LAN ports are a part of the network plan of the gateway.
-	kindPorts: {"network", "dhcp", "firewall", "system"},
+	kindPorts: {"network", "dhcp", "firewall", "system", "upnpd", "sqm"},
+}
+
+// files gives the UCI files of a link that exist. Some belong to packages that
+// the router does not always have.
+func files(kind string) []string {
+	var out []string
+	for _, p := range packages[kind] {
+		if _, err := os.Stat("/etc/config/" + p); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// tool says if the router has what a setting needs (see plan.Tools).
+func tool(name string) bool {
+	switch name {
+	case "upnp":
+		return exists("/etc/init.d/miniupnpd") && exists("/etc/config/upnpd")
+	case "sqm":
+		return exists("/etc/init.d/sqm") && exists("/etc/config/sqm")
+	case "wireguard":
+		_, err := exec.LookPath("wg")
+		return err == nil
+	case "tc":
+		_, err := exec.LookPath("tc")
+		return err == nil
+	}
+	return false
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // trialTime is how long a change has to prove that the controller is still
@@ -46,7 +81,9 @@ type Active struct {
 // settings on the router. Then the program applies it again after an update.
 //
 //	1: the VLAN numbers of a switch without "vid"
-const planVersion = 1
+//	2: DHCP options, DNS record types, time, log, UPnP, smart queues, mDNS,
+//	   dynamic DNS and the VPN server
+const planVersion = 2
 
 // wifiPlanVersion is the same for the access point.
 //
@@ -74,7 +111,19 @@ type Trial struct {
 
 // Facts reads the settings that a plan depends on.
 func Facts(s Settings) (plan.Facts, error) {
-	f := plan.Facts{ControlWAN: s.ControlWAN, LANName: "br-lan"}
+	f := plan.Facts{ControlWAN: s.ControlWAN, LANName: "br-lan", Has: tool}
+	original := map[string]plan.Option{}
+	load("original.json", &original)
+	f.WANPort, _ = uciGet("network.wan.ifname")
+	if o, ok := original["network.wan.ifname"]; ok {
+		f.WANPort = o.Value
+	}
+	f.WANDevice = f.WANPort
+	if nets, err := router.Nets(); err == nil {
+		if _, wan := router.Pick(nets); wan.Device != "" {
+			f.WANDevice = wan.Device
+		}
+	}
 	dev, _ := uciGet("network.lan.ifname")
 	if fs := strings.Fields(dev); len(fs) > 0 {
 		f.LANDevice = fs[0]
@@ -86,8 +135,6 @@ func Facts(s Settings) (plan.Facts, error) {
 	if err != nil {
 		return f, err
 	}
-	original := map[string]plan.Option{}
-	load("original.json", &original)
 	f.Switch = findSwitch(out, f.LANDevice, original)
 	if f.Switch != nil {
 		vid, err := router.SwitchHasVID(f.Switch.Device)
@@ -95,6 +142,9 @@ func Facts(s Settings) (plan.Facts, error) {
 			return f, err
 		}
 		f.Switch.NoVID = !vid
+		if w := findSwitch(out, f.WANPort, original); w != nil {
+			f.Switch.WAN = strings.Fields(w.Ports)
+		}
 	}
 	var act Active
 	if s.Ports && load(activeFile(kindPorts), &act) {
@@ -145,7 +195,7 @@ func findSwitch(show, lanDev string, original map[string]plan.Option) *plan.Swit
 // owned lists the UCI sections that an earlier plan made.
 func owned(kind string) []string {
 	var out []string
-	for _, p := range packages[kind] {
+	for _, p := range files(kind) {
 		show, err := router.Run("uci", "show", p)
 		if err != nil {
 			continue
@@ -175,7 +225,7 @@ func release(kind string, p *plan.Plan) error {
 	var free []plan.Option
 	for k, o := range base {
 		pkg, _, _ := strings.Cut(k, ".")
-		if !uses[k] && slices.Contains(packages[kind], pkg) {
+		if !uses[k] && slices.Contains(files(kind), pkg) {
 			free = append(free, o)
 			delete(base, k)
 		}
@@ -209,13 +259,13 @@ func remember(opts []plan.Option) error {
 }
 
 func batch(kind, text string) error {
-	for _, p := range packages[kind] {
+	for _, p := range files(kind) {
 		text += "commit " + p + "\n"
 	}
 	// "delete" of a missing option is not an error here. The result is
 	// checked below, because "uci batch" does not report every failure.
 	_, err := router.RunInput(text, "uci", "-q", "batch")
-	for _, p := range packages[kind] {
+	for _, p := range files(kind) {
 		if _, e := router.Run("uci", "-q", "show", p); e != nil {
 			return fmt.Errorf("the %s settings are damaged: %w", p, e)
 		}
@@ -237,19 +287,35 @@ func wildcards(old, now []string) string {
 	return b.String()
 }
 
-func reload(kind string) error {
+// reload starts the services again. With onlyNew, it leaves out the optional
+// services if their settings are the same as before the change.
+func reload(kind string, onlyNew bool) error {
 	if kind == kindWiFi {
 		_, err := router.Run("wifi")
 		return err
 	}
 	var errs []error
-	for _, c := range [][]string{
-		{"/etc/init.d/system", "reload"},
-		{"/etc/init.d/network", "reload"},
-		{"/etc/init.d/dnsmasq", "restart"},
-		{"/etc/init.d/firewall", "restart"},
+	for _, c := range [][3]string{
+		{"system", "reload"},
+		{"network", "reload"},
+		{"dnsmasq", "restart"},
+		{"firewall", "restart"},
+		{"sysntpd", "restart", "system"},
+		{"log", "restart", "system"},
+		{"miniupnpd", "restart", "upnpd"},
+		{"sqm", "restart", "sqm"},
 	} {
-		if _, err := router.Run(c[0], c[1:]...); err != nil {
+		if script := "/etc/init.d/" + c[0]; c[2] != "" {
+			now, _ := os.ReadFile("/etc/config/" + c[2])
+			old, _ := os.ReadFile(path("backup/" + c[2]))
+			if !exists(script) || onlyNew && string(now) == string(old) {
+				continue
+			}
+			if c[2] != "system" {
+				router.Run(script, "enable")
+			}
+		}
+		if _, err := router.Run("/etc/init.d/"+c[0], c[1]); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -267,7 +333,7 @@ func activeFile(kind string) string {
 }
 
 func backup(kind string) error {
-	for _, p := range packages[kind] {
+	for _, p := range files(kind) {
 		if err := copyFile("/etc/config/"+p, path("backup/"+p)); err != nil {
 			return err
 		}
@@ -284,8 +350,8 @@ func backup(kind string) error {
 // rollback puts the settings from before the trial back.
 func rollback(t Trial) error {
 	log.Printf("%s: put back the settings from before configuration %s", t.Kind, t.CfgVersion)
-	for _, p := range packages[t.Kind] {
-		if err := copyFile(path("backup/"+p), "/etc/config/"+p); err != nil {
+	for _, p := range files(t.Kind) {
+		if err := copyFile(path("backup/"+p), "/etc/config/"+p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
@@ -297,11 +363,14 @@ func rollback(t Trial) error {
 	} else {
 		os.Remove(path(f))
 	}
+	if t.Kind != kindWiFi {
+		writeDNS(oldRun().DNSMasq)
+	}
 	// A trial of an earlier version has no copy of this file.
 	if err := copyFile(path("backup/original.json"), path("original.json")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	err := reload(t.Kind)
+	err := reload(t.Kind, false)
 	os.Remove(path("trial.json"))
 	return err
 }
@@ -332,10 +401,14 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 	if err := batch(l.kind, p.Batch(owned(l.kind))+wildcards(act.Wild, p.Wild)); err != nil {
 		return fail(err)
 	}
-	if err := reload(l.kind); err != nil {
+	if l != a.ap {
+		writeDNS(p.Run.DNSMasq)
+	}
+	if err := reload(l.kind, true); err != nil {
 		log.Printf("restart of services: %v", err)
 	}
 	if l != a.ap {
+		a.serve(p.Run)
 		if !hooked() {
 			// The script of the firewall did not load them.
 			if _, err := Firewall(); err != nil {
@@ -365,7 +438,7 @@ func Restore(kind string) error {
 	var opts []plan.Option
 	for k, o := range base {
 		pkg, _, _ := strings.Cut(k, ".")
-		if slices.Contains(packages[kind], pkg) {
+		if slices.Contains(files(kind), pkg) {
 			opts = append(opts, o)
 			delete(base, k)
 		}
@@ -390,7 +463,11 @@ func Restore(kind string) error {
 	if err := save("original.json", base); err != nil {
 		return err
 	}
-	return reload(kind)
+	if kind == kindGateway {
+		writeDNS(nil)
+		dropTunnels(nil)
+	}
+	return reload(kind, false)
 }
 
 // RestoreAll is for the removal of the program.
@@ -446,6 +523,7 @@ func Firewall() ([]string, error) {
 	} else {
 		return nil, err
 	}
+	conntrack(cfg)
 	rules, skipped := plan.Rules(cfg, env, st.Blocked)
 	if _, err := router.Iptables(rules, "iptables-restore", "--noflush"); err != nil {
 		return skipped, err

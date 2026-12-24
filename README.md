@@ -78,19 +78,40 @@ For hotel or phone internet, set the repeater or USB connection on the GL.iNet p
 
 ## What works
 
+The settings are tested with a real UniFi OS Server and a simulated Opal. Items with "Not tested" need a test on a real Opal.
+
+### Gateway
+
 | Function | Result |
 | --- | --- |
 | Status, traffic, CPU, memory, internet delay, clients | Yes |
-| LAN address, DHCP, fixed IP addresses | Yes |
-| VLAN networks and guest networks | Yes. Tagged LAN ports are not tested. |
+| LAN address, VLAN networks, guest networks, network isolation, internet off for a network | Yes |
+| DHCP: range, lease time, gateway, DNS, domain, fixed addresses, NTP, WINS, TFTP, WPAD, own options, network boot, UniFi controller | Yes |
+| DNS records: A, wildcard, CNAME, MX, TXT, SRV, a DNS server for a domain | Yes |
 | Firewall rules, groups, blocked clients | Yes, IPv4 only |
-| Port forwards, static routes, DNS records | Yes |
-| LAN port networks (VLAN), port off | Settings tested with a simulated switch. Not tested on a real Opal. |
-| Wi-Fi | See the next table |
-| Internet (WAN) settings | Optional, off by default. PPPoE is not tested live. |
-| Restart from UniFi | Yes |
-| VPN, IDS/IPS, traffic identification, QoS, speed test, guest portal, IPv6 rules | No |
+| Port forwards, static routes | Yes |
+| Connection timeouts, time zone, time servers, remote log | Yes |
+| mDNS between networks | Yes, no package necessary |
+| Dynamic DNS (dyndns, No-IP, Afraid, Namecheap, Cloudflare, own server and others) | Yes, no package necessary. Not tested with the real services. |
+| UPnP | Needs `miniupnpd`. Not tested on a real Opal. |
+| Smart queues | Needs `sqm-scripts`. Not tested on a real Opal. They follow the internet connection to the repeater. |
+| VPN server (WireGuard) | Needs WireGuard. Not tested on a real Opal. |
+| Internet (WAN): DHCP, static, PPPoE, VLAN, DNS, MAC clone | Optional, off by default. PPPoE and VLAN are not tested live. |
+| Restart from UniFi, Locate | Yes |
+| VPN client, OpenVPN, IPsec, Teleport, L2TP | No. UniFi does not send them to this model, or the Opal does not have them. Use the GL.iNet page. |
+| IDS/IPS, traffic identification, country block, traffic rules and routes, content filter, encrypted DNS | No. The Opal does not have sufficient memory or functions. |
+| Speed test, guest portal, IPv6, SNMP, second internet connection | No |
 | Firmware update from UniFi | No. Use the GL.iNet page. |
+
+If a setting needs a package, the Opal page shows **Install the missing packages**. The Opal downloads them from its own package list.
+
+### LAN ports (switch)
+
+| Setting | Result |
+| --- | --- |
+| Native VLAN, tagged VLANs, port off, names, link state, clients on each port | Yes |
+| Static address | Yes |
+| Speed, STP, isolation, storm control, rate limit, mirror, jumbo frames, 802.1X | No. The driver of the switch in the Opal has no setting for them. |
 
 ### Access point
 
@@ -106,7 +127,7 @@ These settings are tested with a simulated radio. The Wi-Fi software of the Opal
 | Fast roaming (802.11r), 802.11k, BSS transition, PMF | If the Wi-Fi software of the Opal has them |
 | Multicast enhancement, proxy ARP | If the Wi-Fi software of the Opal has them |
 | RADIUS login (WPA2 Enterprise) | If the Opal has the full hostapd |
-| Speed limit for each client | Needs the packages `tc` and `kmod-sched` |
+| Speed limit for each client | Needs `tc` and `kmod-sched`. Not tested on a real Opal. |
 | Lights on or off, Locate, static address | Yes |
 | WPA3 | No. UniFi does not offer it for this access point model. |
 | Band steering, Hotspot 2.0, mesh, a VLAN from RADIUS | No |

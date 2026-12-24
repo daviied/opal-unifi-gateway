@@ -173,7 +173,7 @@ func (a *Agent) planPorts(raw string) (*plan.Plan, error) {
 			return nil, err
 		}
 	}
-	p.Summary, p.Skipped = ports.Summary(), ports.Skipped
+	p.Summary, p.Skipped, p.Packages = ports.Summary(), ports.Skipped, nil
 	return p, nil
 }
 

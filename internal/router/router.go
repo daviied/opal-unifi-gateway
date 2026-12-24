@@ -26,7 +26,16 @@ func Run(name string, args ...string) (string, error) {
 
 // RunInput is Run with text on standard input.
 func RunInput(input, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	return run(time.Minute, input, name, args...)
+}
+
+// RunLong is Run for a command that needs some minutes.
+func RunLong(name string, args ...string) (string, error) {
+	return run(10*time.Minute, "", name, args...)
+}
+
+func run(limit time.Duration, input, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	if input != "" {

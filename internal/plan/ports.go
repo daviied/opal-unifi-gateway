@@ -23,6 +23,7 @@ type Switch struct {
 	Device string       // switch0
 	LANKey string       // section of the LAN switch VLAN: network.@switch_vlan[0]
 	Ports  string       // members of the LAN switch VLAN: "1 2 6t"
+	WAN    []string     // members of the WAN switch VLAN: "0", "5t"
 	Next   int          // first free VLAN index
 	Used   map[int]bool // VLAN numbers of the router itself, such as the WAN
 	// NoVID is true if the driver has no "vid" setting. Then the index of a

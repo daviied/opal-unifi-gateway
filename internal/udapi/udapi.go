@@ -25,6 +25,14 @@ var Features = map[string]int{
 	"services/dnsForwarder": 7,
 	"services/unifiNetwork": 2,
 	"system":                2,
+
+	"qos/ip":                20,
+	"services/ddns":         20,
+	"services/mdns":         20,
+	"services/ntpClient":    20,
+	"services/systemLog":    20,
+	"services/upnp":         20,
+	"vpn/wireguard/servers": 20,
 }
 
 type ID struct {
@@ -39,8 +47,9 @@ type Address struct {
 
 type Interface struct {
 	Identification struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
+		ID          string `json:"id"`
+		Type        string `json:"type"`
+		MACOverride string `json:"macOverride"`
 	} `json:"identification"`
 	Status struct {
 		Enabled bool   `json:"enabled"`
@@ -77,6 +86,15 @@ type DHCPServer struct {
 		ID        string   `json:"id"`
 		Addresses []string `json:"addresses"`
 	} `json:"staticLeases"`
+	Options []struct {
+		Number int    `json:"optionNumber"`
+		Value  string `json:"value"`
+	} `json:"options"`
+	Boot *struct {
+		File   string `json:"filename"`
+		Server string `json:"serverIP"`
+	} `json:"dhcpBoot"`
+	Controller string `json:"unifiControllerIp"`
 }
 
 type HostRecord struct {
@@ -108,6 +126,8 @@ type Rule struct {
 	ICMPType        string   `json:"icmpType"`
 	InInterface     *ID      `json:"inInterface"`
 	OutInterface    *ID      `json:"outInterface"`
+	NotIn           bool     `json:"negateInInterface"`
+	NotOut          bool     `json:"negateOutInterface"`
 	ConnectionState []string `json:"connectionState"`
 	Source          Match    `json:"source"`
 	Destination     Match    `json:"destination"`
@@ -117,7 +137,7 @@ type Rule struct {
 
 var ruleKeys = set("id", "chain", "target", "description", "enabled", "ipVersion", "protocol",
 	"inInterface", "outInterface", "connectionState", "source", "destination", "translation",
-	"icmpType", "log", "originId")
+	"icmpType", "log", "originId", "negateInInterface", "negateOutInterface")
 var matchKeys = set("address", "mac", "port", "sets")
 
 func set(k ...string) map[string]bool {
@@ -201,6 +221,29 @@ type Route struct {
 	} `json:"nexthops"`
 }
 
+type DDNSClient struct {
+	HostName string `json:"hostname"`
+	User     string `json:"username"`
+	Password string `json:"password"`
+	Service  string `json:"service"`
+	Server   string `json:"server"`
+}
+
+type WireGuard struct {
+	ID         string   `json:"id"`
+	Enabled    bool     `json:"enabled"`
+	Name       string   `json:"name"`
+	Port       int      `json:"port"`
+	PrivateKey string   `json:"privateKey"`
+	Addresses  []string `json:"interfaceIPs"`
+	Peers      []struct {
+		Name         string   `json:"name"`
+		PublicKey    string   `json:"publicKey"`
+		PresharedKey string   `json:"presharedKey"`
+		AllowedIPs   []string `json:"allowedIPs"`
+	} `json:"remotePeers"`
+}
+
 type Config struct {
 	Version    int         `json:"version"`
 	Interfaces []Interface `json:"interfaces"`
@@ -208,7 +251,45 @@ type Config struct {
 	NAT        []Rule      `json:"firewall/nat"`
 	Sets       []Set       `json:"firewall/sets"`
 	Routes     []Route     `json:"routes/static"`
-	Services   struct {
+	FWSettings struct {
+		Modules  map[string]bool `json:"conntrackModules"`
+		Timeouts map[string]int  `json:"conntrackTimeouts"`
+	} `json:"firewall/settings"`
+	QoS struct {
+		Global struct {
+			Enabled bool `json:"enabled"`
+			Link    struct {
+				Down int `json:"downloadSpeed"`
+				Up   int `json:"uploadSpeed"`
+			} `json:"connectivity"`
+		} `json:"global"`
+	} `json:"qos/ip"`
+	WireGuard []WireGuard `json:"vpn/wireguard/servers"`
+	Services  struct {
+		NTP struct {
+			Enabled bool     `json:"enabled"`
+			Servers []string `json:"ntpServers"`
+		} `json:"ntpClient"`
+		Syslog struct {
+			Enabled bool   `json:"enabled"`
+			Server  string `json:"server"`
+			Port    int    `json:"port"`
+		} `json:"systemLog"`
+		DDNS struct {
+			Enabled bool         `json:"enabled"`
+			Clients []DDNSClient `json:"clients"`
+		} `json:"ddns"`
+		MDNS struct {
+			Enabled    bool              `json:"enabled"`
+			Interfaces []ID              `json:"interfaces"`
+			Filter     []json.RawMessage `json:"reflectFilter"`
+		} `json:"mdns"`
+		UPnP struct {
+			Enabled bool `json:"enabled"`
+			Secure  bool `json:"secureMode"`
+			NATPMP  bool `json:"NATPMP"`
+			LANs    []ID `json:"lanInterfaces"`
+		} `json:"upnp"`
 		DHCP []DHCPServer `json:"dhcpServers"`
 		DNS  *struct {
 			Enabled bool         `json:"enabled"`
@@ -217,10 +298,33 @@ type Config struct {
 				Alias  string `json:"aliasName"`
 				Target string `json:"targetName"`
 			} `json:"cnameRecords"`
+			MX []struct {
+				Domain   string `json:"domainName"`
+				Host     string `json:"mailServerHostname"`
+				Priority int    `json:"priority"`
+			} `json:"mxRecords"`
+			TXT []struct {
+				Domain string   `json:"domainName"`
+				Text   []string `json:"text"`
+			} `json:"txtRecords"`
+			SRV []struct {
+				Domain   string `json:"domainName"`
+				Target   string `json:"targetName"`
+				Service  string `json:"service"`
+				Protocol string `json:"protocol"`
+				Port     int    `json:"port"`
+				Priority int    `json:"priority"`
+				Weight   int    `json:"weight"`
+			} `json:"srvRecords"`
+			Forwards []struct {
+				Domain string `json:"domainName"`
+				Server string `json:"serverIp"`
+			} `json:"domainForwards"`
 		} `json:"dnsForwarder"`
 	} `json:"services"`
 	System struct {
 		Hostname   string `json:"hostname"`
+		TimeZone   string `json:"timezone"` // "America/Chicago"
 		DNSServers []struct {
 			Address   string `json:"address"`
 			Version   string `json:"version"`
@@ -231,6 +335,8 @@ type Config struct {
 			Version string `json:"version"`
 		} `json:"defaultGateway"`
 	} `json:"system"`
+	// TZ is the time zone in the form that OpenWrt uses ("CST6CDT,M3.2.0,M11.1.0").
+	TZ string `json:"-"`
 }
 
 // Parse reads a system_cfg string.
@@ -240,12 +346,18 @@ func Parse(s string) (*Config, error) {
 	}
 	var w struct {
 		UDAPI *Config `json:"udapi"`
+		Text  string  `json:"ubntconf"`
 	}
 	if err := json.Unmarshal([]byte(s), &w); err != nil {
 		return nil, fmt.Errorf("read controller configuration: %w", err)
 	}
 	if w.UDAPI == nil {
 		return nil, fmt.Errorf("the controller configuration has no udapi section")
+	}
+	for _, l := range strings.Split(w.Text, "\n") {
+		if tz, ok := strings.CutPrefix(l, "system.timezone="); ok {
+			w.UDAPI.TZ = strings.TrimSpace(tz)
+		}
 	}
 	return w.UDAPI, nil
 }

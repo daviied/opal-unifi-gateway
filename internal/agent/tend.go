@@ -32,7 +32,7 @@ func (a *Agent) setRun(r *plan.WiFiRun) {
 	if r == nil {
 		return
 	}
-	a.run = &wifiRun{WiFiRun: r, on: map[string]bool{}, weak: map[string]int{}, shapers: map[string]*router.Shaper{}}
+	a.run = &wifiRun{WiFiRun: r, on: map[string]bool{}, weak: map[string]int{}, shapers: map[string]*router.Shaper{}, noShape: !tool("tc")}
 	now := clock()
 	for _, n := range r.Nets {
 		a.run.on[n.Section] = n.Schedule == nil || n.Schedule.On(now)
@@ -106,9 +106,7 @@ func (a *Agent) tendWiFi(s *sample) {
 	}
 	a.run.schedules()
 	a.run.weakClients(s.wifi)
-	if msg := a.run.speeds(s.wifi); msg != "" && !slices.Contains(a.ap.skipped, msg) {
-		a.ap.skipped = append(a.ap.skipped, msg)
-	}
+	a.run.speeds(s.wifi)
 }
 
 func (r *wifiRun) schedules() {
@@ -142,7 +140,7 @@ func (r *wifiRun) schedules() {
 		log.Print(err)
 		return
 	}
-	if err := reload(kindWiFi); err != nil {
+	if err := reload(kindWiFi, false); err != nil {
 		log.Print(err)
 	}
 }
@@ -197,9 +195,9 @@ func kick(payload []byte) {
 	}
 }
 
-func (r *wifiRun) speeds(vaps []router.VAP) string {
+func (r *wifiRun) speeds(vaps []router.VAP) {
 	if r.noShape {
-		return ""
+		return
 	}
 	want := map[string]bool{}
 	for _, v := range vaps {
@@ -221,7 +219,7 @@ func (r *wifiRun) speeds(vaps []router.VAP) string {
 				log.Printf("speed limit: %v", err)
 				r.noShape = true
 				s.Stop()
-				return fmt.Sprintf("Wi-Fi %q: the speed limit needs the packages \"tc\" and \"kmod-sched\"", n.SSID)
+				return
 			}
 		}
 	}
@@ -230,7 +228,6 @@ func (r *wifiRun) speeds(vaps []router.VAP) string {
 			delete(r.shapers, dev) // the interface is gone, and its limits too
 		}
 	}
-	return ""
 }
 
 const ledFile = "led.json"
