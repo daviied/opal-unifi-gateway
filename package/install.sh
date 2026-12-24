@@ -3,12 +3,14 @@
 #   curl -fsSL https://raw.githubusercontent.com/daviied/opal-unifi-gateway/main/package/install.sh | sh
 BASE=${BASE:-https://github.com/daviied/opal-unifi-gateway/releases/latest/download}
 B=/usr/bin/opal-unifi
+P=/usr/lib/opal-unifi/opal-unifi
 D=/etc/opal-unifi/install
 RUN=/var/run/opal-unifi.version
 S=/etc/init.d/opal-unifi
 
 say() { echo "== $1"; }
 stop() { say "$1"; rm -rf /etc/opal-unifi/install; exit 1; }
+put() { cp "$1" "$2.new" && chmod 755 "$2.new" && mv "$2.new" "$2"; }
 # Waits until the service writes its version.
 wait_for() {
 	i=0
@@ -38,6 +40,7 @@ main() {
 	curl -fsSL -o $D/p.ipk "$BASE/$F" || stop "The download of the package failed."
 	[ "$(sha256sum $D/p.ipk | cut -d' ' -f1)" = "$H" ] || stop "The downloaded package is damaged. Try again."
 	[ -f $B ] && cp $B $D/old
+	[ -f $P ] && cp $P $D/old.bin
 	say "method 1: opkg installs version $V"
 	rm -f $RUN
 	opkg install $D/p.ipk 2>&1
@@ -46,9 +49,10 @@ main() {
 
 	say "method 2: copy the program of version $V"
 	tar -xzOf $D/p.ipk ./data.tar.gz | tar -xz -C $D/new || stop "The package does not open."
-	[ -x $D/new$B ] || stop "The package has no program."
+	[ -x $D/new$B ] && [ -x $D/new$P ] || stop "The package has no program."
 	$S stop
-	cp $D/new$B $B.new && chmod 755 $B.new && mv $B.new $B || stop "The program could not be copied."
+	mkdir -p ${P%/*}
+	put $D/new$P $P && put $D/new$B $B || stop "The program could not be copied."
 	mkdir -p /usr/share/opal-unifi
 	cp $D/new/usr/share/opal-unifi/* /usr/share/opal-unifi/
 	cp $D/new$S $S
@@ -57,8 +61,8 @@ main() {
 	wait_for && done_ok
 
 	say "both methods failed. Send all of this text:"
-	ls -l $B
-	$B version; echo "version: exit $?"
+	ls -l $B $P
+	$P version; echo "version: exit $?"
 	$S stop
 	sleep 1
 	$B run & P=$!
@@ -68,7 +72,8 @@ main() {
 	dmesg | tail -15
 	if [ -f $D/old ]; then
 		say "put the old program back"
-		cp $D/old $B.new && chmod 755 $B.new && mv $B.new $B
+		[ -f $D/old.bin ] && put $D/old.bin $P
+		put $D/old $B
 	fi
 	$S start
 	rm -rf /etc/opal-unifi/install

@@ -229,7 +229,7 @@ func (a *Agent) start(l *link) error {
 	return nil
 }
 
-func (a *Agent) read(wifi, ports bool) *sample {
+func (a *Agent) read(wifi bool) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -265,9 +265,7 @@ func (a *Agent) read(wifi, ports bool) *sample {
 	if wifi {
 		s.wifi = router.WiFi()
 	}
-	if ports {
-		s.ports = lanPorts(s.lanC)
-	}
+	s.ports, s.portsKnown = lanPorts(s.lanC)
 	return s
 }
 
@@ -298,9 +296,9 @@ func lanRange(lan router.Net) *dhcpRange {
 func (a *Agent) Run(ctx context.Context) {
 	for {
 		a.mu.Lock()
-		wifi, ports := a.settings.WiFi, a.settings.Ports
+		wifi := a.settings.WiFi
 		a.mu.Unlock()
-		s := a.read(wifi, ports)
+		s := a.read(wifi)
 		a.mu.Lock()
 		a.last = s
 		ls := a.links()
@@ -758,6 +756,8 @@ type Status struct {
 	WAN      string     `json:"wan"`
 	WANName  string     `json:"wan_name"`
 	Clients  int        `json:"clients"`
+	// LANPorts is empty if the switch does not tell its state.
+	LANPorts []router.Port `json:"lan_ports"`
 }
 
 func (a *Agent) Status() Status {
@@ -774,6 +774,9 @@ func (a *Agent) Status() Status {
 	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
 	if l := a.last; l != nil {
 		s.LAN, s.WAN, s.WANName, s.Clients = ipOf(l.lan), ipOf(l.wan), l.wan.Name, len(l.clients)
+		if l.portsKnown {
+			s.LANPorts = l.ports
+		}
 	}
 	return s
 }

@@ -3,6 +3,8 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,23 +53,62 @@ func newPortsSession(a *Agent, st *inform.SessionState, url, host string) *infor
 }
 
 // lanPorts reads the state of the LAN sockets. If the switch does not tell it,
-// each port shows the state of the LAN device.
-func lanPorts(lan router.Counters) []router.Port {
+// known is false and each port shows the state of the LAN device.
+func lanPorts(lan router.Counters) (out []router.Port, known bool) {
 	f, err := Facts(Settings{})
 	var ids []string
 	if err == nil && f.Switch != nil {
 		ids = f.Switch.LAN()
 	}
-	out := make([]router.Port, plan.LANPorts)
+	out = make([]router.Port, plan.LANPorts)
+	known = len(ids) >= len(out)
 	for i := range out {
 		out[i] = router.Port{Up: lan.Up, Speed: lan.Speed, FullDuplex: lan.FullDuplex}
-		if i < len(ids) {
-			if p, ok := router.SwitchPort(f.Switch.Device, ids[i]); ok {
-				out[i] = p
+		if i >= len(ids) {
+			continue
+		}
+		p, ok := router.SwitchPort(f.Switch.Device, ids[i])
+		if ok {
+			out[i] = p
+		}
+		known = known && ok
+	}
+	return out, known
+}
+
+// WatchPorts prints what the switch tells while the user moves a cable.
+func WatchPorts(w io.Writer, d time.Duration) error {
+	f, err := Facts(Settings{})
+	if err != nil {
+		return err
+	}
+	if f.Switch == nil {
+		return errors.New("this router has no switch settings")
+	}
+	dev := f.Switch.Device
+	help, err := router.Run("swconfig", "dev", dev, "help")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s\nLAN ports: %s (settings: %q)\n", help, strings.Join(f.Switch.LAN(), ", "), f.Switch.Ports)
+	fmt.Fprintf(w, "Connect and disconnect a cable now. This stops after %d seconds.\n", int(d.Seconds()))
+	last := map[string]string{}
+	start := time.Now()
+	for time.Since(start) < d {
+		for i := 0; i < 8; i++ {
+			id := strconv.Itoa(i)
+			out, err := router.Run("swconfig", "dev", dev, "port", id, "get", "link")
+			if err != nil {
+				continue
+			}
+			if out = strings.TrimSpace(out); out != last[id] {
+				fmt.Fprintf(w, "%3ds  switch port %s: %s\n", int(time.Since(start).Seconds()), id, out)
+				last[id] = out
 			}
 		}
+		time.Sleep(time.Second)
 	}
-	return out
+	return nil
 }
 
 func (s *sample) fillPorts(m map[string]any, gwMAC string) {

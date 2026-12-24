@@ -62,6 +62,8 @@ type sample struct {
 	lanDHCP   *dhcpRange
 	wifi      []router.VAP
 	ports     []router.Port
+	// portsKnown is false if the switch does not tell the state of its ports.
+	portsKnown bool
 }
 
 type dhcpRange struct {

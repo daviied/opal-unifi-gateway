@@ -13,11 +13,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/daviied/opal-unifi-gateway/internal/agent"
+	"github.com/daviied/opal-unifi-gateway/internal/router"
 	"github.com/daviied/opal-unifi-gateway/internal/update"
 	"github.com/daviied/opal-unifi-gateway/internal/web"
 )
@@ -34,6 +37,7 @@ const usage = `opal-unifi - show and control this router in UniFi
   opal-unifi set <address>       set the address of the UniFi controller
   opal-unifi restore             remove all UniFi settings from this router
   opal-unifi firewall            load the UniFi firewall rules again
+  opal-unifi ports               show the state of the switch ports for one minute
   opal-unifi version
 `
 
@@ -58,14 +62,14 @@ func main() {
 			err = s.Save()
 		}
 	case "restore":
-		s := agent.LoadSettings()
-		s.Control, s.ControlWAN, s.WiFi, s.Ports = false, false, false, false
-		err = errors.Join(s.Save(), agent.RestoreAll())
+		err = restore()
 	case "firewall":
 		var skipped []string
 		if skipped, err = agent.Firewall(); len(skipped) > 0 {
 			json.NewEncoder(os.Stderr).Encode(skipped)
 		}
+	case "ports":
+		err = agent.WatchPorts(os.Stdout, time.Minute)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -75,6 +79,39 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// serving says if the agent operates in another process.
+func serving() bool {
+	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		a := strings.Split(string(b), "\x00")
+		if len(a) > 1 && filepath.Base(a[0]) == "opal-unifi" && a[1] == "run" {
+			return true
+		}
+	}
+	return false
+}
+
+// restore puts the settings of the user back. The agent must not operate at the
+// same time, because it can write the UniFi settings again.
+func restore() error {
+	was := serving()
+	if was {
+		router.Run("/etc/init.d/opal-unifi", "stop")
+		for i := 0; serving() && i < 30; i++ {
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	s := agent.LoadSettings()
+	s.Control, s.ControlWAN, s.WiFi, s.Ports = false, false, false, false
+	err := errors.Join(s.Save(), agent.RestoreAll())
+	if was {
+		_, e := router.Run("/etc/init.d/opal-unifi", "start")
+		err = errors.Join(err, e)
+	}
+	return err
 }
 
 func run() error {

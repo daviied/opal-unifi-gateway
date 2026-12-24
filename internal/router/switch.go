@@ -8,9 +8,9 @@ import (
 
 // Port is the state of one switch port.
 type Port struct {
-	Up         bool
-	Speed      int
-	FullDuplex bool
+	Up         bool `json:"up"`
+	Speed      int  `json:"speed"`
+	FullDuplex bool `json:"full_duplex"`
 }
 
 var reSpeed = regexp.MustCompile(`speed:(\d+)`)

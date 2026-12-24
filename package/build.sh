@@ -5,8 +5,16 @@ cd "$(dirname "$0")/.."
 V=${1:-$(cat VERSION)}
 ARCH=${GOARCH:-mipsle}
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/data/usr/bin" "$W/data/etc/init.d" "$W/data/etc/config" "$W/data/usr/share/opal-unifi" "$W/control" dist
-CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH GOMIPS=softfloat go build -trimpath -ldflags "-s -w -X main.version=$V${UPDATE_URL:+ -X main.updateURL=$UPDATE_URL}" -o "$W/data/usr/bin/opal-unifi" ./cmd/opal-unifi
+mkdir -p "$W/data/usr/bin" "$W/data/usr/lib/opal-unifi" "$W/data/etc/init.d" "$W/data/etc/config" "$W/data/usr/share/opal-unifi" "$W/control" dist
+CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH GOMIPS=softfloat go build -trimpath -ldflags "-s -w -X main.version=$V${UPDATE_URL:+ -X main.updateURL=$UPDATE_URL}" -o "$W/data/usr/lib/opal-unifi/opal-unifi" ./cmd/opal-unifi
+# The update code of older versions asks for the version in a place where the
+# program crashes on the Opal. This script answers without the program.
+cat > "$W/data/usr/bin/opal-unifi" <<C
+#!/bin/sh
+[ "\$1" = version ] && { echo "$V"; exit 0; }
+exec /usr/lib/opal-unifi/opal-unifi "\$@"
+C
+chmod 755 "$W/data/usr/bin/opal-unifi"
 install -m755 package/files/opal-unifi.init "$W/data/etc/init.d/opal-unifi"
 install -m600 package/files/opal-unifi.config "$W/data/etc/config/opal-unifi"
 install -m755 package/files/firewall.sh "$W/data/usr/share/opal-unifi/firewall.sh"
@@ -42,6 +50,9 @@ cat > "$W/control/prerm" <<'C'
 [ -n "$IPKG_INSTROOT" ] && exit 0
 /etc/init.d/opal-unifi stop
 /etc/init.d/opal-unifi disable
+# The program can be in the middle of a change. Wait until it stops.
+i=0
+while ps w | grep -q "[o]pal-unifi run" && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
 # An upgrade keeps the settings. A removal puts the old settings back.
 [ "$1" = upgrade ] || [ "$PKG_UPGRADE" = 1 ] || /usr/bin/opal-unifi restore || echo "The old settings did not come back. Run: opal-unifi restore"
 exit 0
