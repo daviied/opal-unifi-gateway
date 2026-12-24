@@ -64,6 +64,7 @@ type Updater struct {
 	version string
 	base    string // address of the files of the last release
 	client  *http.Client
+	file    string // the downloaded package
 	start   func(sha string) error
 
 	mu   sync.Mutex
@@ -73,7 +74,7 @@ type Updater struct {
 }
 
 func New(version, base string) *Updater {
-	u := &Updater{version: version, base: strings.TrimRight(base, "/") + "/", client: &http.Client{Timeout: 5 * time.Minute}}
+	u := &Updater{version: version, base: strings.TrimRight(base, "/") + "/", file: packageFile, client: &http.Client{Timeout: 5 * time.Minute}}
 	u.start = u.install
 	if b, err := os.ReadFile(failedFile); err == nil {
 		if v := strings.TrimSpace(string(b)); newer(v, version) {
@@ -186,12 +187,12 @@ func (u *Updater) Install(ctx context.Context) error {
 	u.mu.Unlock()
 
 	log.Printf("update from version %s to %s", u.version, m.Version)
-	err := u.download(ctx, m, packageFile)
+	err := u.download(ctx, m, u.file)
 	if err == nil {
 		err = u.start(m.Version)
 	}
 	if err != nil {
-		os.Remove(packageFile)
+		os.Remove(u.file)
 		log.Printf("update: %v", err)
 		u.mu.Lock()
 		u.busy, u.err = false, err.Error()
@@ -231,7 +232,7 @@ func (u *Updater) download(ctx context.Context, m Manifest, to string) error {
 // install runs the script in its own session, because the script stops the
 // service that this program is.
 func (u *Updater) install(version string) error {
-	c := exec.Command("/bin/sh", "-c", installScript, "opal-unifi-update", packageFile, version, failedFile, u.version, runningFile)
+	c := exec.Command("/bin/sh", "-c", installScript, "opal-unifi-update", u.file, version, failedFile, u.version, runningFile)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
 		return err

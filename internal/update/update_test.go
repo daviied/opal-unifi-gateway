@@ -40,6 +40,7 @@ func TestUpdate(t *testing.T) {
 	}))
 	defer srv.Close()
 	u := New("0.1.0", srv.URL)
+	u.file = filepath.Join(t.TempDir(), "sub", "update.ipk")
 	started := ""
 	u.start = func(v string) error { started = v; return nil }
 	ctx := context.Background()
