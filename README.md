@@ -89,11 +89,23 @@ When the Opal reaches the server again, it goes online and gets the new changes.
 
 For hotel or phone internet, make the repeater or USB connection on the GL.iNet page. Keep **Let UniFi change the internet connection** off. For the link to UniFi, set a VPN client (WireGuard) on the GL.iNet page. If the link stops after a change from UniFi, the app starts this VPN client again. A change then has four minutes to work, not two. With **Connection to UniFi** on the Opal page, select how the app connects to the controller: **Automatic**, **VPN client of the router** or **Internet (WAN)**. Automatic uses the VPN if a private controller address does not answer on the internet connection. This does not change the traffic of your devices.
 
+### Gateway Lite or Gateway Max
+
+With **Gateway in UniFi** on the Opal page, select how the Opal shows:
+
+| Selection | Internet | LAN ports |
+|---|---|---|
+| **Gateway Lite with a USW Flex Mini** | One connection. Select the source on the GL.iNet page. | Ports 1 and 2 of the Flex Mini |
+| **Gateway Max, one internet connection** | Port 5 always shows the connection in use: Ethernet, repeater or USB. Select the source on the GL.iNet page. | Ports 1 and 2 of the gateway |
+| **Gateway Max, three internet connections** | Each source has its own port. Set the order in UniFi, see below. | Ports 1 and 2 of the gateway |
+
+UniFi needs a new adoption to change between Gateway Lite and Gateway Max, but not between the two selections of the Gateway Max. If you go from three connections to one, delete `Repeater` and `USB` in **Settings > Internet**.
+
 ### Select the internet connection in UniFi
 
 UniFi can set which connection the Opal uses first: Ethernet, repeater or USB. For this, the Opal shows as a Gateway Max, because UniFi permits only one internet connection for a Gateway Lite.
 
-1. On the Opal page, turn on **Show Ethernet, repeater and USB in UniFi**. Save.
+1. On the Opal page, set **Gateway in UniFi** to **Gateway Max, three internet connections**. Save.
 2. In UniFi, remove the Gateway Lite. After about one minute, a **Gateway Max** shows. Adopt it. The networks of the site stay. If you have a **USW Flex Mini** from the Opal, remove it too, and set its port settings again on the ports 1 and 2 of the gateway.
 3. Go to **Settings > Internet**. Select **Create New**, name it `Repeater`, set **Port 4**. Then make `USB` with **Port 3**. Port 5 is always Ethernet.
 4. At **WAN Mode**, keep **Failover Only**. Move the rows to set the order. Apply.
@@ -102,7 +114,7 @@ UniFi can set which connection the Opal uses first: Ethernet, repeater or USB. F
 - If the first connection stops, the Opal uses the next one. The program for multi-WAN of the GL.iNet firmware does this. The Opal sets its order if it knows the format. If not, the page tells you to set the order on the GL.iNet page.
 - The name and password of the repeater Wi-Fi stay on the GL.iNet page.
 - Load balancing is not possible.
-- To go back, turn the switch off, remove the Gateway Max and adopt the Gateway Lite and the USW Flex Mini.
+- To go back, select **Gateway Lite with a USW Flex Mini**, remove the Gateway Max and adopt the Gateway Lite and the USW Flex Mini.
 
 `opal-unifi wan` on the Opal shows how it selects the connection. The output has no passwords or Wi-Fi names.
 

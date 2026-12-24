@@ -84,6 +84,7 @@ type sample struct {
 	traffic  map[string]router.Bytes
 	siteTest bool // see sitetest.go
 	multi    bool // the model has three internet connections
+	oneWAN   bool // only the first of them is in use
 	wans     []wan
 }
 
@@ -177,8 +178,10 @@ type wanPort struct {
 // fillWANs is the part of fill for the Gateway Max. The ports of the UniFi model
 // show the connections: 5 is the cable, 4 the repeater and 3 USB.
 func (s *sample) fillWANs(m map[string]any, mac string, macs []map[string]any, port func(int, string, router.Counters, bool) map[string]any) {
-	m["usg2_caps"] = udapi.USG2Caps | udapi.USG2CapWANPorts
-	m["udapi_caps"] = m["udapi_caps"].(int) | udapi.CapsWANOrder
+	if !s.oneWAN {
+		m["usg2_caps"] = udapi.USG2Caps | udapi.USG2CapWANPorts
+		m["udapi_caps"] = m["udapi_caps"].(int) | udapi.CapsWANOrder
+	}
 	uplink := s.active().ifname
 	ports := s.sockets(macs, port)
 	config := []map[string]any{

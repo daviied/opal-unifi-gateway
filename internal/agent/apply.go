@@ -137,7 +137,9 @@ func Facts(s Settings) (plan.Facts, error) {
 		if _, wan := router.Pick(nets); wan.Device != "" {
 			f.WANDevice = wan.Device
 		}
-		f.Sources, f.OwnOrder = sources(nets)
+		if !s.OneWAN {
+			f.Sources, f.OwnOrder = sources(nets)
+		}
 	}
 	dev, _ := uciGet("network.lan.ifname")
 	if fs := strings.Fields(dev); len(fs) > 0 {
@@ -643,7 +645,8 @@ func Firewall() ([]string, error) {
 
 // environment connects the UniFi interface names to the OpenWrt ones.
 func environment(cfg *udapi.Config, nets []router.Net) plan.Env {
-	env := plan.Env{Devices: map[string]string{}, Addrs: map[string]netip.Prefix{}, VPNIn: LoadSettings().VPNIn}
+	set := LoadSettings()
+	env := plan.Env{Devices: map[string]string{}, Addrs: map[string]netip.Prefix{}, VPNIn: set.VPNIn}
 	lan, wan := router.Pick(nets)
 	add := func(id string, n router.Net) {
 		if n.Device != "" {
@@ -664,9 +667,15 @@ func environment(cfg *udapi.Config, nets []router.Net) plan.Env {
 		src := router.Sources(nets)
 		for _, p := range places {
 			delete(env.Addrs, p.port)
+			if set.OneWAN && p.port == plan.WANPort {
+				add(p.port, wan)
+				continue
+			}
 			// A rule for a connection that is not there finds nothing.
 			env.Devices[p.port] = "ufi-no-" + p.port
-			add(p.port, src[p.kind])
+			if !set.OneWAN {
+				add(p.port, src[p.kind])
+			}
 		}
 	}
 	for _, i := range cfg.Interfaces {

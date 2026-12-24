@@ -68,3 +68,19 @@ func TestThreeWANs(t *testing.T) {
 		t.Error("Internet 1 is the cable")
 	}
 }
+
+func TestOneWAN(t *testing.T) {
+	rep := router.Net{Name: "wwan", Device: "none0", Up: true, Addr: netip.MustParsePrefix("10.1.0.2/24"), Gateway: "10.1.0.1"}
+	s := &sample{multi: true, oneWAN: true, wan: rep, wanC: router.Counters{Up: true}, lan: router.Net{Name: "lan"}}
+	s.wans = (&Agent{}).readOneWAN(s)
+	m := map[string]any{"default": false}
+	s.fill(m, "02:00:00:00:00:01")
+	if m["uplink"] != udapi.MaxWANPort || m["ip"] != "10.1.0.2" || m["usg2_caps"].(int)&udapi.USG2CapWANPorts != 0 {
+		t.Errorf("uplink %v, ip %v, caps %v", m["uplink"], m["ip"], m["usg2_caps"])
+	}
+	for _, p := range m["port_table"].([]map[string]any) {
+		if i := p["port_idx"].(int); (i == 5) != p["is_uplink"].(bool) || (i == 3 || i == 4) && p["up"].(bool) {
+			t.Errorf("port %v", p)
+		}
+	}
+}

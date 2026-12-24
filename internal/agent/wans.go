@@ -104,6 +104,25 @@ func (a *Agent) readWANs(nets []router.Net) []wan {
 	return out
 }
 
+// readOneWAN is readWANs for a Gateway Max whose WAN port shows the connection
+// that the router uses, whatever it is. The user selects it on the GL.iNet page.
+func (a *Agent) readOneWAN(s *sample) []wan {
+	out := make([]wan, len(places))
+	for i, p := range places {
+		out[i].place = p
+	}
+	w := &out[0]
+	w.net, w.c = s.wan, s.wanC
+	if s.wan.Up {
+		w.latency, w.pingOK = router.Ping(pingTarget)
+	}
+	if a.wanPings == nil {
+		a.wanPings = pings{}
+	}
+	w.good, w.n = a.wanPings.add("one", w.pingOK)
+	return out
+}
+
 // active gives the place that has the internet connection now.
 func (s *sample) active() *wan {
 	for i := range s.wans {

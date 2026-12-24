@@ -42,7 +42,8 @@ p{margin:0 0 12px}
 <label class="sw"><input id="wifi" type="checkbox"><div>Let UniFi control the Wi-Fi<span>The Opal shows as a second device, an AP-AC-Lite. Adopt it too. UniFi Wi-Fi networks then replace the ones from the GL.iNet page. A repeater connection stays.</span></div></label>
 <label class="sw"><input id="ports" type="checkbox"><div>Let UniFi control the LAN ports<span>The two LAN ports show as ports 1 and 2 of a USW Flex Mini. Adopt it too. If the Opal shows as a Gateway Max, they are ports 1 and 2 of the gateway, and there is no Flex Mini. This needs UniFi control of the router. The WAN port does not change.</span></div></label>
 <label class="sw"><input id="cwan" type="checkbox"><div>Let UniFi change the internet connection<span>Keep this off if the Opal gets internet from Wi-Fi (repeater) or USB.</span></div></label>
-<label class="sw"><input id="multi" type="checkbox"><div>Show Ethernet, repeater and USB in UniFi<span>The Opal shows as a Gateway Max with three internet connections, and with the two LAN ports. It replaces the Gateway Lite and the USW Flex Mini. The order in UniFi sets which one the Opal uses first. UniFi needs a new adoption for this change.</span></div></label>
+<label for="gwm">Gateway in UniFi</label><select id="gwm"><option value="lite">Gateway Lite with a USW Flex Mini</option><option value="one">Gateway Max, one internet connection</option><option value="three">Gateway Max, three internet connections</option></select>
+<p class="dim" id="gwh"></p>
 <label class="sw"><input id="vpnin" type="checkbox"><div>Let networks behind a VPN client connect to this network<span>This is for a WireGuard link to your home. It applies only to the networks that have a static route through the VPN client in UniFi. Keep it off for a commercial VPN.</span></div></label>
 <p id="remove" class="warn" hidden></p>
 <button id="save">Save</button><p id="serr" class="bad" role="alert"></p></section></form>
@@ -78,7 +79,7 @@ function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.setti
  $('retry').hidden=!((g.apply_error&&c.control)||(w.apply_error&&c.wifi)||(n.apply_error&&c.ports&&c.control));
  $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('via').textContent=s.via||'–';$('mac').textContent=s.mac||'–';
  const lp=s.lan_ports||[];document.querySelectorAll('.lp').forEach((e,i)=>{const p=lp[i>>1];e.hidden=!p;if(p&&i%2)e.textContent=p.up?'Connected'+(p.speed?', '+p.speed+' Mbit/s':''):'Not connected'});
- if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('route').value=c.route;$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports;$('multi').checked=c.multi_wan;$('vpnin').checked=c.vpn_in}
+ if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('route').value=c.route;$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports;$('gwm').value=c.multi_wan?c.one_wan?'one':'three':'lite';gwh();$('vpnin').checked=c.vpn_in}
  $('remove').hidden=!s.remove;$('remove').textContent='In UniFi, remove the '+s.model+'. It then shows again as a '+(c.multi_wan?'Gateway Max':'Gateway Lite')+'. Adopt it. The network continues to operate.';
  const pk=s.packages||[];$('pkg').hidden=!pk.length;$('pkg').textContent='Install the missing packages: '+pk.join(', ');
  const sum=(g.summary||[]).concat(c.ports&&n.summary||[],c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.ports&&n.skipped||[],c.wifi&&w.skipped||[]);
@@ -87,14 +88,17 @@ function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.setti
  list($('plan'),sum);$('ssec').hidden=!sk.length;list($('skip'),sk);
  const u=s.update;$('uver').textContent='Version '+u.version+(u.busy?'. The update to '+u.latest+' is in progress. Log in again when it is complete.':u.newer?'. Version '+u.latest+' is available.':chk&&u.latest?'. This is the latest version.':'');
  $('uins').hidden=!u.newer||u.busy;$('uins').textContent='Update to '+u.latest;$('uchk').hidden=u.busy;$('auto').checked=c.auto_update;$('stest').checked=c.site_test;$('rec').hidden=!c.site_test;if(!c.site_test)$('rbox').hidden=true;if(u.error)$('uerr').textContent=u.error}
+function gwh(){$('gwh').textContent={lite:'UniFi shows one internet connection, and the LAN ports as a second device. Select Ethernet, repeater or USB on the GL.iNet page.',
+ one:'The WAN port in UniFi always shows the connection that the Opal uses. Select Ethernet, repeater or USB on the GL.iNet page. The LAN ports are ports 1 and 2 of the gateway.',
+ three:'Ethernet, repeater and USB have their own ports in UniFi. The order in UniFi sets which one the Opal uses first. The LAN ports are ports 1 and 2 of the gateway.'}[$('gwm').value]+' UniFi needs a new adoption to change between Gateway Lite and Gateway Max.'}
 async function tick(){if(busy)return;try{draw(await api('status'))}catch(e){if(cur&&!$('app').hidden){$('state').textContent='The page cannot reach the router';$('state').className='bad';$('help').textContent='If the LAN address changed, open the new address.'}}}
 async function act(btn,err,fn){busy=btn.disabled=true;err.textContent='';try{await fn()}catch(e){err.textContent=e.message==='Failed to fetch'?'The connection stopped. If the LAN address changed, open the new address.':e.message}busy=btn.disabled=false}
 $('login').onsubmit=e=>{e.preventDefault();act(e.submitter||$('login').querySelector('button'),$('lerr'),async()=>{await api('login',{password:$('pw').value});$('pw').value='';draw(await api('status'))})};
-$('set').oninput=()=>dirty=true;
+$('set').oninput=()=>{dirty=true;gwh()};
 $('set').onsubmit=e=>{e.preventDefault();
  if($('control').checked&&cur&&!cur.settings.control){const l=(cur.gateway.summary||[]).find(x=>x.startsWith('LAN address'));
   if(!confirm('UniFi will now control this router.\n'+(l?l+' (now '+cur.lan+').\n':'')+'Wi-Fi and cable clients can disconnect for a short time. Continue?'))return}
- act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,route:$('route').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('multi').checked,vpn_in:$('vpnin').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
+ act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,route:$('route').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('gwm').value!=='lite',one_wan:$('gwm').value==='one',vpn_in:$('vpnin').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
 let chk=false;
 $('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
 $('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent=cur.gateway.trial||cur.wifi.trial||cur.ports.trial?'Waiting for the current change…':'Downloading…';draw(await api('update/install',{}))});

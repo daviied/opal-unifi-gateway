@@ -257,7 +257,7 @@ func (a *Agent) start(l *link) error {
 	return nil
 }
 
-func (a *Agent) read(wifi, ports, multi bool, want map[string]string) *sample {
+func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -277,7 +277,12 @@ func (a *Agent) read(wifi, ports, multi bool, want map[string]string) *sample {
 	s.clients = router.Clients(devs)
 	s.hostname, _ = os.Hostname()
 	if multi {
-		s.multi, s.wans = true, a.readWANs(nets)
+		s.multi, s.oneWAN = true, oneWAN
+		if oneWAN {
+			s.wans = a.readOneWAN(s)
+		} else {
+			s.wans = a.readWANs(nets)
+		}
 		w := s.active()
 		s.latency, s.pingOK = w.latency, w.pingOK
 	} else if s.wan.Up {
@@ -373,14 +378,14 @@ func (a *Agent) Run(ctx context.Context) {
 	defer a.leave()
 	for {
 		a.mu.Lock()
-		wifi, ports, multi := a.settings.WiFi, a.settings.Ports && !a.multi, a.multi
+		wifi, ports, multi, oneWAN := a.settings.WiFi, a.settings.Ports && !a.multi, a.multi, a.settings.OneWAN
 		want := map[string]string{}
 		for _, l := range []*link{a.ap, a.sw} {
 			_, raw := l.current()
 			want[l.kind] = staticIP(raw)
 		}
 		a.mu.Unlock()
-		s := a.read(wifi, ports, multi, want)
+		s := a.read(wifi, ports, multi, oneWAN, want)
 		a.mu.Lock()
 		if a.settings.WiFi && a.ap.session != nil && a.ap.session.Adopted() {
 			s.apMAC = otherMAC(a.mac, 0x40)
@@ -917,7 +922,7 @@ func (a *Agent) Configure(s Settings) error {
 	if old.MultiWAN != s.MultiWAN && a.gw.session != nil && !a.gw.session.Adopted() {
 		a.gw.session = nil
 	}
-	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || old.VPNIn != s.VPNIn || portsOff || old.Ports != s.Ports && a.multi) {
+	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || old.VPNIn != s.VPNIn || portsOff || (old.Ports != s.Ports || old.OneWAN != s.OneWAN) && a.multi) {
 		a.gw.badCfg = ""
 		a.reapply(a.gw)
 	} else {
