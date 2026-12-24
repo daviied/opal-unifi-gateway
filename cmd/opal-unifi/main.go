@@ -1,0 +1,89 @@
+// Command opal-unifi makes a GL.iNet Opal appear as a gateway in UniFi.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
+	"time"
+
+	"github.com/daviied/opal-unifi-gateway/internal/agent"
+	"github.com/daviied/opal-unifi-gateway/internal/web"
+)
+
+var version = "dev"
+
+const usage = `opal-unifi - show and control this router in UniFi
+
+  opal-unifi run                 run the agent (the service does this)
+  opal-unifi set <address>       set the address of the UniFi controller
+  opal-unifi restore             remove all UniFi settings from this router
+  opal-unifi firewall            load the UniFi firewall rules again
+  opal-unifi version
+`
+
+func main() {
+	log.SetFlags(0)
+	debug.SetMemoryLimit(24 << 20)
+	cmd := ""
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	var err error
+	switch cmd {
+	case "run":
+		err = run()
+	case "set":
+		if len(os.Args) != 3 {
+			err = errors.New("type the address of the controller")
+			break
+		}
+		s := agent.LoadSettings()
+		if s.Controller, err = agent.NormalizeURL(os.Args[2]); err == nil {
+			err = s.Save()
+		}
+	case "restore":
+		s := agent.LoadSettings()
+		s.Control, s.ControlWAN = false, false
+		err = errors.Join(s.Save(), agent.Restore())
+	case "firewall":
+		var skipped []string
+		if skipped, err = agent.Firewall(); len(skipped) > 0 {
+			json.NewEncoder(os.Stderr).Encode(skipped)
+		}
+	case "version":
+		fmt.Println(version)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	a, err := agent.New()
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: ":8089", Handler: web.NotWAN(a, web.Handler(a)), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		// The agent is more important than its page, so it continues.
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("settings page: %v", err)
+		}
+	}()
+	log.Printf("opal-unifi %s started", version)
+	a.Run(ctx)
+	return srv.Close()
+}

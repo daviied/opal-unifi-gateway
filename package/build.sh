@@ -1,0 +1,50 @@
+#!/bin/sh
+# Builds dist/opal-unifi_<version>.ipk for the Opal (little-endian MIPS).
+set -eu
+cd "$(dirname "$0")/.."
+V=${1:-0.1.0}
+ARCH=${GOARCH:-mipsle}
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/data/usr/bin" "$W/data/etc/init.d" "$W/data/etc/config" "$W/data/usr/share/opal-unifi" "$W/control" dist
+CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH GOMIPS=softfloat go build -trimpath -ldflags "-s -w -X main.version=$V" -o "$W/data/usr/bin/opal-unifi" ./cmd/opal-unifi
+install -m755 package/files/opal-unifi.init "$W/data/etc/init.d/opal-unifi"
+install -m600 package/files/opal-unifi.config "$W/data/etc/config/opal-unifi"
+install -m755 package/files/firewall.sh "$W/data/usr/share/opal-unifi/firewall.sh"
+# "all", because GL.iNet uses its own architecture name for the Opal.
+cat > "$W/control/control" <<C
+Package: opal-unifi
+Version: $V
+Architecture: all
+Maintainer: opal-unifi
+Section: net
+Priority: optional
+Installed-Size: $(du -sk "$W/data" | cut -f1)
+Description: Shows and controls a GL.iNet Opal in UniFi as a gateway
+C
+echo /etc/config/opal-unifi > "$W/control/conffiles"
+cat > "$W/control/postinst" <<'C'
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+/usr/bin/opal-unifi version >/dev/null 2>&1 || { echo "This package is only for the GL.iNet Opal."; exit 1; }
+/etc/init.d/opal-unifi enable
+/etc/init.d/opal-unifi restart
+echo "Open http://$(uci -q get network.lan.ipaddr):8089"
+exit 0
+C
+cat > "$W/control/prerm" <<'C'
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+/etc/init.d/opal-unifi stop
+/etc/init.d/opal-unifi disable
+# An upgrade keeps the settings. A removal puts the old settings back.
+[ "$1" = upgrade ] || [ "$PKG_UPGRADE" = 1 ] || /usr/bin/opal-unifi restore
+exit 0
+C
+chmod 755 "$W/control/postinst" "$W/control/prerm"
+echo 2.0 > "$W/debian-binary"
+T="tar --numeric-owner --owner=0 --group=0 --sort=name --mtime=@${SOURCE_DATE_EPOCH:-0} -C"
+$T "$W/control" -czf "$W/control.tar.gz" .
+$T "$W/data" -czf "$W/data.tar.gz" .
+OUT="dist/opal-unifi_$V${2:-}.ipk"
+$T "$W" -czf "$OUT" ./debian-binary ./control.tar.gz ./data.tar.gz
+ls -l "$OUT"

@@ -1,0 +1,108 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/daviied/opal-unifi-gateway/internal/router"
+)
+
+// Dir holds the state. It is on the flash memory, so files are written only
+// when they change.
+const Dir = "/etc/opal-unifi"
+
+func path(n string) string { return filepath.Join(Dir, n) }
+
+func save(name string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return saveBytes(path(name), b)
+}
+
+// saveBytes writes a file so that a power loss leaves the old or the new
+// content, never a part.
+func saveBytes(p string, b []byte) error {
+	if old, err := os.ReadFile(p); err == nil && string(old) == string(b) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(p+".new", p)
+}
+
+func load(name string, v any) bool {
+	b, err := os.ReadFile(path(name))
+	return err == nil && json.Unmarshal(b, v) == nil
+}
+
+func copyFile(from, to string) error {
+	f, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	return saveBytes(to, b)
+}
+
+// Settings are the user's choices, in /etc/config/opal-unifi.
+type Settings struct {
+	Controller string `json:"controller"`
+	Control    bool   `json:"control"`
+	ControlWAN bool   `json:"control_wan"`
+}
+
+func uciGet(key string) (string, bool) {
+	out, err := router.Run("uci", "-q", "get", key)
+	return strings.TrimRight(out, "\n"), err == nil
+}
+
+func LoadSettings() Settings {
+	get := func(k string) string { v, _ := uciGet("opal-unifi.main." + k); return v }
+	return Settings{Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1"}
+}
+
+func (s Settings) Save() error {
+	b := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
+	}
+	if strings.ContainsAny(s.Controller, "'\n\r") {
+		return errors.New("the controller address is not valid")
+	}
+	if _, err := os.Stat("/etc/config/opal-unifi"); err != nil {
+		if err := os.WriteFile("/etc/config/opal-unifi", nil, 0o600); err != nil {
+			return err
+		}
+	}
+	_, err := router.RunInput("set opal-unifi.main=agent\nset opal-unifi.main.controller='"+s.Controller+
+		"'\nset opal-unifi.main.control='"+b(s.Control)+"'\nset opal-unifi.main.control_wan='"+b(s.ControlWAN)+
+		"'\ncommit opal-unifi\n", "uci", "batch")
+	return err
+}
