@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -17,5 +18,18 @@ func TestVPNBroken(t *testing.T) {
 		if vpnBroken(now, ago(c.changed), ago(c.good), ago(c.tried)) != c.want {
 			t.Errorf("case %d", i)
 		}
+	}
+}
+
+func TestRouteOf(t *testing.T) {
+	if d, direct := routeOf("192.168.77.8 via 10.0.0.1 dev usb0 src 10.0.0.2 uid 0 \n    cache"); d != "usb0" || direct {
+		t.Error(d, direct)
+	}
+	if d, direct := routeOf("192.168.77.8 dev wgclient1 table 231 src 10.8.0.2"); d != "wgclient1" || !direct {
+		t.Error(d, direct)
+	}
+	to := netip.MustParseAddr("192.168.77.8")
+	if !allows("KEY=\t10.8.0.0/24 192.168.77.0/24", to) || !allows("KEY=\t0.0.0.0/0 ::/0", to) || allows("KEY=\t(none)", to) || allows("KEY=\t10.0.0.0/8", to) {
+		t.Error("allowed-ips")
 	}
 }

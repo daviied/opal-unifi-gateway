@@ -874,6 +874,7 @@ func (a *Agent) Configure(s Settings) error {
 	a.settings = s
 	defer a.poke()
 	if old.Controller != s.Controller {
+		leaveVPN()
 		a.gw.session, a.ap.session, a.sw.session = nil, nil, nil
 	}
 	if old.WiFi && !s.WiFi {

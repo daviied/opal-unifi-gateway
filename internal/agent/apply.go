@@ -513,6 +513,7 @@ func Restore(kind string) error {
 		writeDNS(nil)
 		dropTunnels(nil)
 		dropPolicy(nil)
+		leaveVPN()
 	}
 	err := reload(kind, false, true)
 	if kind == kindWiFi {

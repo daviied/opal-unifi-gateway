@@ -87,7 +87,7 @@ UniFi OS Server does not run on the Opal. It stays on your server or computer. W
 
 When the Opal reaches the server again, it goes online and gets the new changes.
 
-For hotel or phone internet, make the repeater or USB connection on the GL.iNet page. Keep **Let UniFi change the internet connection** off. For the link to UniFi, set a VPN client (WireGuard) on the GL.iNet page. If the link stops after a change from UniFi, the app starts this VPN client again. A change then has four minutes to work, not two.
+For hotel or phone internet, make the repeater or USB connection on the GL.iNet page. Keep **Let UniFi change the internet connection** off. For the link to UniFi, set a VPN client (WireGuard) on the GL.iNet page. If the link stops after a change from UniFi, the app starts this VPN client again. A change then has four minutes to work, not two. The app also sends its traffic to a private controller address through this VPN if the router does not.
 
 ### Select the internet connection in UniFi
 
