@@ -65,9 +65,9 @@ main() {
 	$P version; echo "version: exit $?"
 	$S stop
 	sleep 1
-	$B run & P=$!
+	$B run & PID=$!
 	sleep 12
-	if kill -0 $P 2>/dev/null; then echo "run: operates"; kill $P; else wait $P; echo "run: exit $?"; fi
+	if kill -0 $PID 2>/dev/null; then echo "run: operates"; kill $PID; else wait $PID; echo "run: exit $?"; fi
 	logread | grep opal-unifi | tail -25
 	dmesg | tail -15
 	if [ -f $D/old ]; then
