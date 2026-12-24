@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -137,7 +138,7 @@ func (s *sample) fillAP(m map[string]any, gwMAC string) {
 	m["radio_table_stats"] = stats
 	up := counters(map[string]any{
 		"name": "eth0", "ip": s.address(kindWiFi), "netmask": netmask(s.lan), "mac": m["mac"], "up": true,
-		"speed": 1000, "full_duplex": true, "num_port": 1, "time_delta": 10.0,
+		"speed": 1000, "full_duplex": true, "num_port": 1, "time_delta": s.delta,
 	}, carries(router.Bytes{Down: sum.Up, Up: sum.Down})) // the uplink sees the other direction
 	m["if_table"] = []map[string]any{up}
 	m["uplink"] = "eth0"
@@ -262,6 +263,7 @@ func newAPSession(a *Agent, st *inform.SessionState, url, host string) *inform.S
 				if a.last != nil {
 					a.last.fillAP(m, a.mac)
 				}
+				maps.Copy(m, a.notice)
 			}),
 		})
 }

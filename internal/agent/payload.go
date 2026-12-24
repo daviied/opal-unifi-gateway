@@ -57,6 +57,8 @@ func descriptor(mac, ip, hostname string, multi bool) inform.Descriptor {
 // sample is one reading of the router.
 type sample struct {
 	at        time.Time
+	delta     float64 // seconds since the last reading
+	waited    time.Duration
 	nets      []router.Net
 	lan, wan  router.Net
 	lanC      router.Counters
@@ -270,7 +272,7 @@ func (s *sample) fillAdopted(m map[string]any, mac string, wans []wanPort, uplin
 			"name": w.ifname, "comment": w.group, "physical_ports": []int{w.idx}, "num_port": 1,
 			"ip": ipOf(w.net), "netmask": netmask(w.net), "mac": w.hw,
 			"up": w.net.Up, "enable": true, "speed": w.c.Speed, "full_duplex": w.c.FullDuplex,
-			"uptime": w.net.Uptime, "gateway_present": []string{}, "time_delta": 10.0,
+			"uptime": w.net.Uptime, "gateway_present": []string{}, "time_delta": s.delta,
 			"nameservers": w.net.DNS, "latency": latency,
 		}, w.c)
 		if w.net.Gateway != "" {
@@ -298,7 +300,7 @@ func (s *sample) fillAdopted(m map[string]any, mac string, wans []wanPort, uplin
 		"name": plan.LANPort, "comment": "LAN", "physical_ports": []int{1}, "num_port": 1,
 		"ip": ipOf(s.lan), "netmask": netmask(s.lan), "mac": mac,
 		"up": s.lan.Up, "enable": true, "speed": s.lanC.Speed, "full_duplex": s.lanC.FullDuplex,
-		"uptime": s.lan.Uptime, "time_delta": 10.0,
+		"uptime": s.lan.Uptime, "time_delta": s.delta,
 	}, s.lanC)
 	m["if_table"] = append(ifs, lan)
 	m["uplink"] = uplink

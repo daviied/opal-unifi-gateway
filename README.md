@@ -67,6 +67,10 @@ In the UniFi topology, the devices with a cable are on ports 1 and 2. The access
 
 The topology can show the internet traffic of each client (**Show Internet Traffic**). It needs **Traffic Identification** in UniFi. The numbers come from the connection table of the router, for IPv4.
 
+A device that disconnects goes away in UniFi after some seconds. The exception is a device behind your own switch: its port on the Opal stays active, and UniFi keeps the device for some minutes.
+
+The Opal reports to UniFi each 3 seconds. This uses about 120 MB of data for each day, and more with many devices. With **Use less data for the link to UniFi** on the Opal page, it reports each 10 seconds and uses about 40 MB.
+
 A port shows as active in UniFi when a cable with a device is connected. The Opal page shows the same state. To see what the switch reports while you move a cable, run `opal-unifi ports` on the Opal.
 
 You can set the native network, the tagged networks, and turn a port off. An "off" port has no traffic, but its light can stay on. Speed, isolation and storm control are not possible.

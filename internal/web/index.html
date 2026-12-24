@@ -45,6 +45,7 @@ p{margin:0 0 12px}
 <label for="gwm">Gateway in UniFi</label><select id="gwm"><option value="lite">Gateway Lite with a USW Flex Mini</option><option value="one">Gateway Max, one internet connection</option><option value="three">Gateway Max, three internet connections</option></select>
 <p class="dim" id="gwh"></p>
 <label class="sw"><input id="vpnin" type="checkbox"><div>Let networks behind a VPN client connect to this network<span>This is for a WireGuard link to your home. It applies only to the networks that have a static route through the VPN client in UniFi. Keep it off for a commercial VPN.</span></div></label>
+<label class="sw"><input id="less" type="checkbox"><div>Use less data for the link to UniFi<span>The Opal then reports each 10 seconds, not each 3 seconds. Traffic shows later in UniFi. Use it for a phone connection with a data limit.</span></div></label>
 <p id="remove" class="warn" hidden></p>
 <button id="save">Save</button><p id="serr" class="bad" role="alert"></p></section></form>
 <section id="wsec"><h2>Wi-Fi device</h2><p id="wstate" role="status"></p><p id="whelp" class="dim"></p><p id="werr" class="bad" role="alert"></p></section>
@@ -79,7 +80,7 @@ function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,n=s.ports,c=s.setti
  $('retry').hidden=!((g.apply_error&&c.control)||(w.apply_error&&c.wifi)||(n.apply_error&&c.ports&&c.control));
  $('lan').textContent=s.lan||'–';$('wan').textContent=s.wan?s.wan+' ('+s.wan_name+')':'No connection';$('clients').textContent=s.clients;$('via').textContent=s.via||'–';$('mac').textContent=s.mac||'–';
  const lp=s.lan_ports||[];document.querySelectorAll('.lp').forEach((e,i)=>{const p=lp[i>>1];e.hidden=!p;if(p&&i%2)e.textContent=p.up?'Connected'+(p.speed?', '+p.speed+' Mbit/s':''):'Not connected'});
- if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('route').value=c.route;$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports;$('gwm').value=c.multi_wan?c.one_wan?'one':'three':'lite';gwh();$('vpnin').checked=c.vpn_in}
+ if(!dirty){$('ctl').value=c.controller.replace(/^http:\/\//,'').replace(/(:8080)?\/inform$/,'');$('route').value=c.route;$('control').checked=c.control;$('cwan').checked=c.control_wan;$('wifi').checked=c.wifi;$('ports').checked=c.ports;$('gwm').value=c.multi_wan?c.one_wan?'one':'three':'lite';gwh();$('vpnin').checked=c.vpn_in;$('less').checked=c.less_data}
  $('remove').hidden=!s.remove;$('remove').textContent='In UniFi, remove the '+s.model+'. It then shows again as a '+(c.multi_wan?'Gateway Max':'Gateway Lite')+'. Adopt it. The network continues to operate.';
  const pk=s.packages||[];$('pkg').hidden=!pk.length;$('pkg').textContent='Install the missing packages: '+pk.join(', ');
  const sum=(g.summary||[]).concat(c.ports&&n.summary||[],c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.ports&&n.skipped||[],c.wifi&&w.skipped||[]);
@@ -98,7 +99,7 @@ $('set').oninput=()=>{dirty=true;gwh()};
 $('set').onsubmit=e=>{e.preventDefault();
  if($('control').checked&&cur&&!cur.settings.control){const l=(cur.gateway.summary||[]).find(x=>x.startsWith('LAN address'));
   if(!confirm('UniFi will now control this router.\n'+(l?l+' (now '+cur.lan+').\n':'')+'Wi-Fi and cable clients can disconnect for a short time. Continue?'))return}
- act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,route:$('route').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('gwm').value!=='lite',one_wan:$('gwm').value==='one',vpn_in:$('vpnin').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
+ act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,route:$('route').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('gwm').value!=='lite',one_wan:$('gwm').value==='one',vpn_in:$('vpnin').checked,less_data:$('less').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
 let chk=false;
 $('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
 $('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent=cur.gateway.trial||cur.wifi.trial||cur.ports.trial?'Waiting for the current change…':'Downloading…';draw(await api('update/install',{}))});

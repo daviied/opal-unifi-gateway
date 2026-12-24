@@ -69,7 +69,7 @@ func (p pings) add(k string, ok bool) (good, n int) {
 }
 
 // readWANs reads all internet connections.
-func (a *Agent) readWANs(nets []router.Net) []wan {
+func (a *Agent) readWANs(nets []router.Net, ping bool) []wan {
 	src := router.Sources(nets)
 	out := make([]wan, len(places))
 	var wg sync.WaitGroup
@@ -82,7 +82,10 @@ func (a *Agent) readWANs(nets []router.Net) []wan {
 		}
 		w.net, w.c = n, router.Device(n.Device)
 		w.c.Up = n.Up
-		if n.Up && n.Device != "" {
+		if !ping {
+			old := a.last.wans[i]
+			w.latency, w.pingOK, w.good, w.n = old.latency, old.pingOK, old.good, old.n
+		} else if n.Up && n.Device != "" {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -91,6 +94,9 @@ func (a *Agent) readWANs(nets []router.Net) []wan {
 		}
 	}
 	wg.Wait()
+	if !ping {
+		return out
+	}
 	if a.wanPings == nil {
 		a.wanPings = pings{}
 	}
@@ -106,13 +112,18 @@ func (a *Agent) readWANs(nets []router.Net) []wan {
 
 // readOneWAN is readWANs for a Gateway Max whose WAN port shows the connection
 // that the router uses, whatever it is. The user selects it on the GL.iNet page.
-func (a *Agent) readOneWAN(s *sample) []wan {
+func (a *Agent) readOneWAN(s *sample, ping bool) []wan {
 	out := make([]wan, len(places))
 	for i, p := range places {
 		out[i].place = p
 	}
 	w := &out[0]
 	w.net, w.c = s.wan, s.wanC
+	if !ping {
+		old := a.last.wans[0]
+		w.latency, w.pingOK, w.good, w.n = old.latency, old.pingOK, old.good, old.n
+		return out
+	}
 	if s.wan.Up {
 		w.latency, w.pingOK = router.Ping(pingTarget)
 	}

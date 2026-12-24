@@ -29,7 +29,7 @@ import (
 
 const (
 	pingTarget = "1.1.1.1"
-	interval   = 10 * time.Second
+	interval   = 3 * time.Second
 	// A controller that forgot the device answers 400 with no text to each
 	// inform. After this many the Opal starts again as a new device.
 	forgottenAfter = 60
@@ -79,8 +79,11 @@ type Agent struct {
 	services   *services
 	history    []bool
 	wanPings   pings
-	multi      bool     // the model has three internet connections
-	wanNames   []string // see tendWANs
+	pinged     time.Time
+	onAir      map[string]seat // see tellLeft
+	notice     map[string]any  // goes with the next report of the access point
+	multi      bool            // the model has three internet connections
+	wanNames   []string        // see tendWANs
 	wanDevs    string
 	vpns       []string // see tendVPN
 	vpnUp      time.Time
@@ -268,27 +271,36 @@ func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *s
 	s.lanC, s.wanC = router.Device(s.lan.Device), router.Device(s.wan.Device)
 	s.load = a.meter.Read()
 	s.leases = router.Leases()
-	devs := map[string]bool{s.lan.Device: true}
-	for _, n := range nets {
-		if strings.HasPrefix(n.Name, plan.Prefix) {
-			devs[n.Device] = true
-		}
-	}
+	devs := localDevices(s.lan, nets)
 	s.clients = router.Clients(devs)
+	s.delta = maxCycle.Seconds()
+	if a.last != nil {
+		s.delta = max(1, s.at.Sub(a.last.at).Seconds())
+	}
+	ping := a.last == nil || a.last.multi != multi || a.last.oneWAN != oneWAN || s.at.Sub(a.pinged) >= pingTime
+	if ping {
+		a.pinged = s.at
+	}
 	s.hostname, _ = os.Hostname()
+	pinging := time.Now()
 	if multi {
 		s.multi, s.oneWAN = true, oneWAN
 		if oneWAN {
-			s.wans = a.readOneWAN(s)
+			s.wans = a.readOneWAN(s, ping)
 		} else {
-			s.wans = a.readWANs(nets)
+			s.wans = a.readWANs(nets, ping)
 		}
 		w := s.active()
 		s.latency, s.pingOK = w.latency, w.pingOK
+	} else if !ping {
+		s.latency, s.pingOK = a.last.latency, a.last.pingOK
 	} else if s.wan.Up {
 		s.latency, s.pingOK = router.Ping(pingTarget)
 	}
-	a.history = append(a.history, s.pingOK)
+	s.waited = time.Since(pinging)
+	if ping {
+		a.history = append(a.history, s.pingOK)
+	}
 	if len(a.history) > 360 {
 		a.history = a.history[1:]
 	}
@@ -312,6 +324,9 @@ func (a *Agent) read(wifi, ports, multi, oneWAN bool, want map[string]string) *s
 	if wifi {
 		s.wifi = router.WiFi(seen)
 	}
+	var ask []string
+	s.clients, ask = present(s.clients, seen, s.wifi, s.ports, s.portsKnown)
+	nudge(ask)
 	var local []netip.Prefix
 	for _, n := range nets {
 		if n.Addr.IsValid() && (n.Name == "lan" || strings.HasPrefix(n.Name, plan.Prefix)) {
@@ -379,13 +394,16 @@ func (a *Agent) Run(ctx context.Context) {
 	for {
 		a.mu.Lock()
 		wifi, ports, multi, oneWAN := a.settings.WiFi, a.settings.Ports && !a.multi, a.multi, a.settings.OneWAN
+		saver := a.settings.LessData
 		want := map[string]string{}
 		for _, l := range []*link{a.ap, a.sw} {
 			_, raw := l.current()
 			want[l.kind] = staticIP(raw)
 		}
 		a.mu.Unlock()
+		begin := time.Now()
 		s := a.read(wifi, ports, multi, oneWAN, want)
+		took := time.Since(begin) - s.waited // without the time for the ping
 		a.mu.Lock()
 		if a.settings.WiFi && a.ap.session != nil && a.ap.session.Adopted() {
 			s.apMAC = otherMAC(a.mac, 0x40)
@@ -406,8 +424,14 @@ func (a *Agent) Run(ctx context.Context) {
 		a.tendServices(s)
 		a.tendWANs(s)
 		a.tendVPN(s)
-		wait := interval
+		wait := cycle(took)
+		if saver {
+			wait = maxCycle
+		}
 		for _, l := range ls {
+			if l == a.ap {
+				a.tellLeft(ctx, s)
+			}
 			if d := a.step(ctx, l); d > 0 {
 				wait = min(wait, d)
 			}
@@ -420,11 +444,8 @@ func (a *Agent) Run(ctx context.Context) {
 				break
 			}
 		}
-		select {
-		case <-ctx.Done():
+		if a.rest(ctx, wait, localDevices(s.lan, s.nets)); ctx.Err() != nil {
 			return
-		case <-time.After(wait):
-		case <-a.wake:
 		}
 	}
 }
