@@ -20,6 +20,7 @@ const (
 	portsModel   = "USMINI"
 	portsVersion = "2.1.6.762"
 	portsUplink  = 5
+	portsWiFi    = 4 // the emulated access point
 )
 
 func portsDescriptor(mac, hostname string) inform.Descriptor {
@@ -122,12 +123,6 @@ func (s *sample) fillPorts(m map[string]any, gwMAC string) {
 		"loadavg_1": s.load.Load1, "loadavg_5": s.load.Load5, "loadavg_15": s.load.Load15,
 	}
 	m["gateway_mac"], m["gateway_ip"] = gwMAC, ipOf(s.lan)
-	up := 0
-	for _, p := range s.ports {
-		if p.Up {
-			up++
-		}
-	}
 	var table []map[string]any
 	for i := 1; i <= portsUplink; i++ {
 		var p router.Port
@@ -136,12 +131,17 @@ func (s *sample) fillPorts(m map[string]any, gwMAC string) {
 		case i == portsUplink:
 			p = router.Port{Up: true, Speed: 1000, FullDuplex: true}
 			macs = append(macs, map[string]any{"mac": gwMAC, "ip": ipOf(s.lan), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
+		case i == portsWiFi && s.apMAC != "":
+			// The access point is in the router. This port shows it in
+			// the topology of UniFi.
+			p = router.Port{Up: true, Speed: 1000, FullDuplex: true}
+			macs = append(macs, map[string]any{"mac": s.apMAC, "ip": s.address(kindWiFi), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
 		case i <= len(s.ports):
 			p = s.ports[i-1]
-			// The clients have a known port only if one cable is
-			// connected.
-			if p.Up && up == 1 {
-				macs = s.macTable()
+			for _, e := range s.macTable() {
+				if k, ok := s.wired[e["mac"].(string)]; ok && k == i-1 {
+					macs = append(macs, e)
+				}
 			}
 		}
 		table = append(table, map[string]any{

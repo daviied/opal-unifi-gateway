@@ -66,6 +66,7 @@ type Agent struct {
 	sw        *link
 	client    *http.Client
 	meter     router.Meter
+	learner   portLearner
 	mac       string
 	last      *sample
 	trial     *Trial
@@ -274,6 +275,13 @@ func (a *Agent) read(wifi, ports bool) *sample {
 		s.wifi = router.WiFi()
 	}
 	s.ports, s.portsKnown = lanPorts(s.lanC)
+	seen := map[string]router.Seen{}
+	for d := range devs {
+		for m, e := range router.Bridge(d) {
+			seen[m] = e
+		}
+	}
+	s.wired = a.learner.place(s.at, s.ports, seen, s.clients)
 	return s
 }
 
@@ -308,6 +316,9 @@ func (a *Agent) Run(ctx context.Context) {
 		a.mu.Unlock()
 		s := a.read(wifi, ports)
 		a.mu.Lock()
+		if a.settings.WiFi && a.ap.session != nil && a.ap.session.Adopted() {
+			s.apMAC = otherMAC(a.mac, 0x40)
+		}
 		a.last = s
 		ls := a.links()
 		for _, l := range ls {

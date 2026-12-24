@@ -66,6 +66,10 @@ type sample struct {
 	portsKnown bool
 	// addrs has the own LAN addresses of the access point and the switch.
 	addrs map[string]string
+	// wired has the LAN port index of each device with a cable.
+	wired map[string]int
+	// apMAC is the emulated access point, if it is in use.
+	apMAC string
 }
 
 type dhcpRange struct {
