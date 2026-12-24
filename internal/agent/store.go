@@ -74,6 +74,7 @@ type Settings struct {
 	Controller string `json:"controller"`
 	Control    bool   `json:"control"`
 	ControlWAN bool   `json:"control_wan"`
+	WiFi       bool   `json:"wifi"`
 }
 
 func uciGet(key string) (string, bool) {
@@ -83,7 +84,7 @@ func uciGet(key string) (string, bool) {
 
 func LoadSettings() Settings {
 	get := func(k string) string { v, _ := uciGet("opal-unifi.main." + k); return v }
-	return Settings{Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1"}
+	return Settings{Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1"}
 }
 
 func (s Settings) Save() error {
@@ -103,6 +104,7 @@ func (s Settings) Save() error {
 	}
 	_, err := router.RunInput("set opal-unifi.main=agent\nset opal-unifi.main.controller='"+s.Controller+
 		"'\nset opal-unifi.main.control='"+b(s.Control)+"'\nset opal-unifi.main.control_wan='"+b(s.ControlWAN)+
+		"'\nset opal-unifi.main.wifi='"+b(s.WiFi)+
 		"'\ncommit opal-unifi\n", "uci", "batch")
 	return err
 }

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,11 +16,18 @@ import (
 	"github.com/daviied/opal-unifi-gateway/internal/udapi"
 )
 
-var packages = []string{"network", "dhcp", "firewall", "system"}
+// packages are the UCI files that each link changes.
+var packages = map[string][]string{
+	kindGateway: {"network", "dhcp", "firewall", "system"},
+	kindWiFi:    {"wireless"},
+}
 
 // trialTime is how long a change has to prove that the controller is still
 // reachable. Wi-Fi and the DHCP client on the WAN can need a minute.
-const trialTime = 2 * time.Minute
+const (
+	trialTime  = 2 * time.Minute
+	settleTime = 12 * time.Second
+)
 
 // Active is the configuration that the router runs now.
 type Active struct {
@@ -33,9 +41,10 @@ type Active struct {
 // Trial is a change that is not confirmed yet. The file stays on flash, so a
 // power loss during the trial also puts the old settings back.
 type Trial struct {
+	Kind       string `json:"kind"`
 	CfgVersion string `json:"cfgversion"`
 	HadActive  bool   `json:"had_active"`
-	deadline   time.Time
+	begun      time.Time
 	good       int
 }
 
@@ -98,9 +107,9 @@ func findSwitch(show, lanDev string) *plan.Switch {
 }
 
 // owned lists the UCI sections that an earlier plan made.
-func owned() []string {
+func owned(kind string) []string {
 	var out []string
-	for _, p := range packages {
+	for _, p := range packages[kind] {
 		show, err := router.Run("uci", "show", p)
 		if err != nil {
 			continue
@@ -138,14 +147,14 @@ func remember(opts []plan.Option) error {
 	return save("original.json", base)
 }
 
-func batch(text string) error {
-	for _, p := range packages {
+func batch(kind, text string) error {
+	for _, p := range packages[kind] {
 		text += "commit " + p + "\n"
 	}
 	// "delete" of a missing option is not an error here. The result is
 	// checked below, because "uci batch" does not report every failure.
 	_, err := router.RunInput(text, "uci", "-q", "batch")
-	for _, p := range packages {
+	for _, p := range packages[kind] {
 		if _, e := router.Run("uci", "-q", "show", p); e != nil {
 			return fmt.Errorf("the %s settings are damaged: %w", p, e)
 		}
@@ -167,7 +176,11 @@ func wildcards(old, now []string) string {
 	return b.String()
 }
 
-func reload() error {
+func reload(kind string) error {
+	if kind == kindWiFi {
+		_, err := router.Run("wifi")
+		return err
+	}
 	var errs []error
 	for _, c := range [][]string{
 		{"/etc/init.d/system", "reload"},
@@ -182,13 +195,21 @@ func reload() error {
 	return errors.Join(errs...)
 }
 
-func backup() error {
-	for _, p := range packages {
+func activeFile(kind string) string {
+	if kind == kindWiFi {
+		return "active-ap.json"
+	}
+	return "active.json"
+}
+
+func backup(kind string) error {
+	for _, p := range packages[kind] {
 		if err := copyFile("/etc/config/"+p, path("backup/"+p)); err != nil {
 			return err
 		}
 	}
-	if err := copyFile(path("active.json"), path("backup/active.json")); err != nil && !os.IsNotExist(err) {
+	f := activeFile(kind)
+	if err := copyFile(path(f), path("backup/"+f)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
@@ -196,92 +217,94 @@ func backup() error {
 
 // rollback puts the settings from before the trial back.
 func rollback(t Trial) error {
-	log.Printf("put back the settings from before configuration %s", t.CfgVersion)
-	for _, p := range packages {
+	log.Printf("%s: put back the settings from before configuration %s", t.Kind, t.CfgVersion)
+	for _, p := range packages[t.Kind] {
 		if err := copyFile(path("backup/"+p), "/etc/config/"+p); err != nil {
 			return err
 		}
 	}
+	f := activeFile(t.Kind)
 	if t.HadActive {
-		if err := copyFile(path("backup/active.json"), path("active.json")); err != nil {
+		if err := copyFile(path("backup/"+f), path(f)); err != nil {
 			return err
 		}
 	} else {
-		os.Remove(path("active.json"))
+		os.Remove(path(f))
 	}
-	err := reload()
+	err := reload(t.Kind)
 	os.Remove(path("trial.json"))
 	return err
 }
 
-// begin applies a configuration and starts its trial.
-func (a *Agent) begin(cfg *udapi.Config, raw, version string) (*plan.Plan, error) {
-	f, err := Facts(a.settings)
-	if err != nil {
-		return nil, err
-	}
-	p, err := plan.Build(cfg, f)
-	if err != nil {
-		return nil, err
-	}
+// begin applies a plan and starts its trial.
+func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 	if err := remember(p.Options); err != nil {
-		return nil, err
+		return err
 	}
-	if err := backup(); err != nil {
-		return nil, err
+	if err := backup(l.kind); err != nil {
+		return err
 	}
 	var act Active
-	t := Trial{CfgVersion: version, HadActive: load("active.json", &act), deadline: time.Now().Add(trialTime)}
+	t := Trial{Kind: l.kind, CfgVersion: version, HadActive: load(l.active, &act), begun: time.Now()}
 	if err := save("trial.json", t); err != nil {
-		return nil, err
+		return err
 	}
-	fail := func(err error) (*plan.Plan, error) {
-		return nil, errors.Join(err, rollback(t))
-	}
-	if err := save("active.json", Active{version, raw, p.Wild}); err != nil {
+	fail := func(err error) error { return errors.Join(err, rollback(t)) }
+	if err := save(l.active, Active{version, raw, p.Wild}); err != nil {
 		return fail(err)
 	}
-	if err := batch(p.Batch(owned()) + wildcards(act.Wild, p.Wild)); err != nil {
+	if err := batch(l.kind, p.Batch(owned(l.kind))+wildcards(act.Wild, p.Wild)); err != nil {
 		return fail(err)
 	}
-	if err := reload(); err != nil {
+	if err := reload(l.kind); err != nil {
 		log.Printf("restart of services: %v", err)
 	}
-	if _, err := router.Run("iptables", "-S", "ufi_blocked"); err != nil {
-		return fail(fmt.Errorf("the firewall rules did not load"))
+	if l == a.gw {
+		if _, err := router.Run("iptables", "-S", "ufi_blocked"); err != nil {
+			return fail(fmt.Errorf("the firewall rules did not load"))
+		}
 	}
+	t.begun = time.Now()
 	a.trial = &t
-	return p, nil
+	return nil
 }
 
-// Restore removes all that this program changed on the router.
-func Restore() error {
+// Restore removes all that this program changed for a link.
+func Restore(kind string) error {
 	var b strings.Builder
 	base := map[string]plan.Option{}
 	load("original.json", &base)
 	var opts []plan.Option
-	for _, o := range base {
-		opts = append(opts, o)
+	for k, o := range base {
+		pkg, _, _ := strings.Cut(k, ".")
+		if slices.Contains(packages[kind], pkg) {
+			opts = append(opts, o)
+			delete(base, k)
+		}
 	}
-	for _, o := range owned() {
+	for _, o := range owned(kind) {
 		fmt.Fprintf(&b, "delete %s\n", o)
 	}
 	plan.WriteOptions(&b, opts)
 	var act Active
-	load("active.json", &act)
+	load(activeFile(kind), &act)
 	b.WriteString(wildcards(act.Wild, nil))
 	if b.Len() == 0 {
 		return nil
 	}
-	if err := batch(b.String()); err != nil {
+	if err := batch(kind, b.String()); err != nil {
 		return err
 	}
-	os.Remove(path("active.json"))
-	os.Remove(path("trial.json"))
-	err := reload()
-	Firewall()
-	os.Remove(path("original.json"))
-	return err
+	os.Remove(path(activeFile(kind)))
+	if err := save("original.json", base); err != nil {
+		return err
+	}
+	return reload(kind)
+}
+
+// RestoreAll is for the removal of the program.
+func RestoreAll() error {
+	return errors.Join(Restore(kindWiFi), Restore(kindGateway))
 }
 
 // Firewall loads the UniFi rules. The OpenWrt firewall runs it at each start

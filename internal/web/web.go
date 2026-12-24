@@ -168,7 +168,7 @@ func rootLogin(password string) bool {
 func NotWAN(a *agent.Agent, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if l, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
-			if h, _, err := net.SplitHostPort(l.String()); err == nil && h != "" && h == a.Status().WAN {
+			if h, _, err := net.SplitHostPort(l.String()); err == nil && h != "" && h == a.WANAddress() {
 				http.Error(w, "use the LAN address of the router", http.StatusForbidden)
 				return
 			}

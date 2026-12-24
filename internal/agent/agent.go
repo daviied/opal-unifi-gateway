@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,29 +34,60 @@ const (
 	forgottenAfter = 60
 )
 
-// Agent holds the connection to one controller.
-type Agent struct {
-	mu       sync.Mutex
-	settings Settings
-	session  *inform.Session
-	client   *http.Client
-	meter    router.Meter
-	mac      string
-	last     *sample
-	trial    *Trial
-	history  []bool
-	badCfg   string // cfgversion that failed its trial
-	bad400   int
-	wake     chan struct{}
+// link is the connection of one UniFi device. The Opal has two: the gateway
+// and, if the user wants it, the access point.
+type link struct {
+	kind    string // kindGateway or kindWiFi, also the text in the log
+	state   string // file with the adoption state
+	active  string // file with the configuration in use
+	session *inform.Session
 
+	badCfg     string // cfgversion that failed its trial
+	bad400     int
 	connected  bool
 	lastGood   time.Time
 	lastError  string
 	applyError string
 	summary    []string
 	skipped    []string
-	rebooting  bool
 }
+
+const (
+	kindGateway = "gateway"
+	kindWiFi    = "wifi"
+)
+
+// Agent holds the connection to one controller.
+type Agent struct {
+	mu        sync.Mutex
+	settings  Settings
+	gw, ap    *link
+	client    *http.Client
+	meter     router.Meter
+	mac       string
+	last      *sample
+	trial     *Trial
+	history   []bool
+	wake      chan struct{}
+	rebooting bool
+}
+
+func (a *Agent) links() []*link {
+	if a.settings.WiFi {
+		return []*link{a.gw, a.ap}
+	}
+	return []*link{a.gw}
+}
+
+func (a *Agent) link(kind string) *link {
+	if kind == kindWiFi {
+		return a.ap
+	}
+	return a.gw
+}
+
+// controls says if UniFi may change what this link is for.
+func (a *Agent) controls(l *link) bool { return l == a.ap || a.settings.Control }
 
 // NormalizeURL accepts "192.168.1.5", "host:8080" or a full inform URL.
 func NormalizeURL(s string) (string, error) {
@@ -101,15 +133,18 @@ func New() (*Agent, error) {
 		settings: LoadSettings(),
 		client:   &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}},
 		wake:     make(chan struct{}, 1),
+		gw:       &link{kind: kindGateway, state: "state.json", active: "active.json"},
+		ap:       &link{kind: kindWiFi, state: "state-ap.json", active: "active-ap.json"},
 	}
 	var t Trial
 	if load("trial.json", &t) {
-		log.Printf("the router stopped during a trial")
+		log.Print("the router stopped during a trial")
 		if err := rollback(t); err != nil {
 			return nil, err
 		}
-		a.badCfg = t.CfgVersion
-		a.applyError = "The router stopped during a change, so the old settings are back."
+		l := a.link(t.Kind)
+		l.badCfg = t.CfgVersion
+		l.applyError = "The router stopped during a change, so the old settings are back."
 	}
 	return a, nil
 }
@@ -135,7 +170,7 @@ func identity() string {
 	return ""
 }
 
-func (a *Agent) start() error {
+func (a *Agent) start(l *link) error {
 	if a.settings.Controller == "" {
 		return errors.New("no controller address is set")
 	}
@@ -149,16 +184,20 @@ func (a *Agent) start() error {
 		return err
 	}
 	var st inform.SessionState
-	load("state.json", &st)
+	load(l.state, &st)
 	// The user's address wins over a saved one.
 	st.InformURL = u
 	st.Firmware = ""
 	host, _ := os.Hostname()
-	a.session = inform.NewSessionWith(descriptor(a.mac, "", host), u,
+	if l == a.ap {
+		l.session = newAPSession(a, &st, u, host)
+		return nil
+	}
+	l.session = inform.NewSessionWith(descriptor(a.mac, "", host), u,
 		time.Now().Add(-time.Duration(router.Uptime())*time.Second),
 		inform.SessionOptions{
 			Resume: &st, DeferCfgVersion: true,
-			OnChange: func(st inform.SessionState) error { return save("state.json", st) },
+			OnChange: func(st inform.SessionState) error { return save(l.state, st) },
 			Payload: inform.PayloadFunc(func(m map[string]any, _ time.Time, st inform.SessionState) {
 				m["default"] = !st.Adopted
 				if a.last != nil {
@@ -169,7 +208,7 @@ func (a *Agent) start() error {
 	return nil
 }
 
-func (a *Agent) read() *sample {
+func (a *Agent) read(wifi bool) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -202,6 +241,9 @@ func (a *Agent) read() *sample {
 		}
 	}
 	s.lanDHCP = lanRange(s.lan)
+	if wifi {
+		s.wifi = router.WiFi()
+	}
 	return s
 }
 
@@ -231,18 +273,26 @@ func lanRange(lan router.Net) *dhcpRange {
 // Run informs the controller until ctx stops.
 func (a *Agent) Run(ctx context.Context) {
 	for {
-		s := a.read()
+		a.mu.Lock()
+		wifi := a.settings.WiFi
+		a.mu.Unlock()
+		s := a.read(wifi)
 		a.mu.Lock()
 		a.last = s
-		if a.session == nil {
-			if err := a.start(); err != nil {
-				a.lastError = err.Error()
+		ls := a.links()
+		for _, l := range ls {
+			if l.session == nil {
+				if err := a.start(l); err != nil {
+					l.lastError = err.Error()
+				}
 			}
 		}
 		a.mu.Unlock()
 		wait := interval
-		if d := a.step(ctx); d > 0 {
-			wait = d
+		for _, l := range ls {
+			if d := a.step(ctx, l); d > 0 {
+				wait = min(wait, d)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -253,9 +303,9 @@ func (a *Agent) Run(ctx context.Context) {
 	}
 }
 
-func (a *Agent) step(ctx context.Context) time.Duration {
+func (a *Agent) step(ctx context.Context, l *link) time.Duration {
 	a.mu.Lock()
-	sess := a.session
+	sess := l.session
 	a.mu.Unlock()
 	if sess == nil {
 		return 0
@@ -263,43 +313,42 @@ func (a *Agent) step(ctx context.Context) time.Duration {
 	effects, code, err := a.exchange(ctx, sess)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.session != sess {
+	if l.session != sess {
 		return time.Second
 	}
 	switch {
 	case err != nil:
-		a.connected = false
-		if a.lastError != err.Error() {
-			log.Print(err)
+		l.connected = false
+		if l.lastError != err.Error() {
+			log.Printf("%s: %v", l.kind, err)
 		}
-		a.lastError = err.Error()
+		l.lastError = err.Error()
 	case code == 200 || code == 404:
-		a.connected, a.lastError, a.lastGood = true, "", time.Now()
+		l.connected, l.lastError, l.lastGood = true, "", time.Now()
 	}
 	if code == 400 {
-		if a.bad400++; a.bad400 >= forgottenAfter && a.trial == nil {
-			log.Print("the controller does not know this device anymore, start again as a new device")
-			a.forget()
+		if l.bad400++; l.bad400 >= forgottenAfter && a.trial == nil {
+			log.Printf("%s: the controller does not know this device anymore, start again as a new device", l.kind)
+			l.forget()
 			return time.Second
 		}
 	} else if err == nil {
-		a.bad400 = 0
+		l.bad400 = 0
 	}
 
-	var next time.Duration
 	for _, e := range effects {
-		if d := a.effect(e); d > 0 {
-			next = d
-		}
+		a.effect(l, e)
 	}
-	a.checkTrial(err == nil && code == 200)
+	if a.trial != nil && a.trial.Kind == l.kind {
+		a.checkTrial(l, err == nil && code == 200)
+	}
 	if a.trial == nil {
-		a.takePending()
+		a.takePending(l)
 	}
 	if a.trial != nil || !sess.Adopted() {
-		next = 5 * time.Second
+		return 5 * time.Second
 	}
-	return next
+	return 0
 }
 
 func (a *Agent) exchange(ctx context.Context, s *inform.Session) ([]inform.Effect, int, error) {
@@ -337,20 +386,18 @@ func (a *Agent) exchange(ctx context.Context, s *inform.Session) ([]inform.Effec
 	return s.Apply(time.Now(), p.Payload), 200, nil
 }
 
-func (a *Agent) effect(e inform.Effect) time.Duration {
+func (a *Agent) effect(l *link, e inform.Effect) {
 	switch e.Kind {
-	case inform.EffectInterval:
-		return min(max(e.Interval, 5*time.Second), 60*time.Second)
 	case inform.EffectAdoptingViaSetAdopt, inform.EffectAdoptingViaMgmtCfg:
-		log.Print("adopted by the controller")
+		log.Printf("%s: adopted by the controller", l.kind)
 	case inform.EffectFactoryReset:
-		// The network stays as it is: a removal in UniFi must not stop the
-		// internet connection.
-		log.Print("the controller removed this device")
-		a.badCfg, a.summary, a.skipped, a.applyError = "", nil, nil, ""
+		// The settings stay as they are: a removal in UniFi must not stop
+		// the internet connection.
+		log.Printf("%s: the controller removed this device", l.kind)
+		l.badCfg, l.summary, l.skipped, l.applyError = "", nil, nil, ""
 	case inform.EffectRebooted:
 		if !a.rebooting {
-			log.Print("the controller asked for a restart")
+			log.Printf("%s: the controller asked for a restart", l.kind)
 			a.rebooting = true
 			time.AfterFunc(3*time.Second, func() {
 				if _, err := router.Run("reboot"); err != nil {
@@ -359,118 +406,147 @@ func (a *Agent) effect(e inform.Effect) time.Duration {
 			})
 		}
 	case inform.EffectUpgraded:
-		log.Printf("the controller asked for firmware %s, which is not possible on this router", e.Text)
+		log.Printf("%s: the controller asked for firmware %s, which is not possible on this router", l.kind, e.Text)
 	case inform.EffectBlockedSTA:
-		if a.settings.Control {
+		if l == a.gw && a.settings.Control {
 			log.Printf("blocked clients: %q", e.Text)
 			if _, err := Firewall(); err != nil {
 				log.Print(err)
 			}
 		}
 	case inform.EffectStateSaveFailed, inform.EffectDecodeError:
-		log.Print(e.Text)
+		log.Printf("%s: %s", l.kind, e.Text)
 	case inform.EffectUnknownCmd:
-		log.Printf("the controller sent the command %q, which is not supported", e.Text)
+		log.Printf("%s: the controller sent the command %q, which is not supported", l.kind, e.Text)
 	}
-	return 0
 }
 
 // takePending handles a new configuration from the controller.
-func (a *Agent) takePending() {
-	ver, raw, ok := a.session.Pending()
+func (a *Agent) takePending(l *link) {
+	ver, raw, ok := l.session.Pending()
 	if !ok {
 		return
 	}
-	if !a.settings.Control {
+	if !a.controls(l) {
 		// Monitor only: report the version so that UniFi shows the
 		// gateway as online, and change nothing.
-		if err := a.session.MarkApplied(ver); err != nil {
+		if err := l.session.MarkApplied(ver); err != nil {
 			log.Print(err)
 		}
-		a.preview(raw)
+		a.preview(l, raw)
 		return
 	}
-	if ver == a.badCfg {
+	if ver == l.badCfg {
 		return
 	}
-	a.applyNow(raw, ver)
+	a.apply(l, raw, ver)
 }
 
-func (a *Agent) preview(raw string) {
+// plan calculates the changes for a configuration.
+func (a *Agent) plan(l *link, raw string) (*plan.Plan, error) {
+	if l == a.ap {
+		c, err := plan.ParseAP(raw)
+		if err != nil {
+			return nil, err
+		}
+		f, err := wifiFacts()
+		if err != nil {
+			return nil, err
+		}
+		return plan.BuildWiFi(c, f)
+	}
 	c, err := udapi.Parse(raw)
 	if err != nil {
-		a.applyError = err.Error()
-		return
+		return nil, err
 	}
 	f, err := Facts(a.settings)
 	if err != nil {
-		a.applyError = err.Error()
-		return
+		return nil, err
 	}
 	p, err := plan.Build(c, f)
 	if err != nil {
-		a.applyError = err.Error()
-		return
+		return nil, err
 	}
-	a.applyError = ""
-	a.setPlan(c, p)
-}
-
-func (a *Agent) setPlan(c *udapi.Config, p *plan.Plan) {
 	var nets []router.Net
 	if a.last != nil {
 		nets = a.last.nets
 	}
-	_, s := plan.Rules(c, environment(c, nets), nil)
-	a.summary, a.skipped = p.Summary, append(append([]string{}, p.Skipped...), s...)
+	_, skipped := plan.Rules(c, environment(c, nets), nil)
+	p.Skipped = append(p.Skipped, skipped...)
+	return p, nil
 }
 
-func (a *Agent) applyNow(raw, ver string) {
-	log.Printf("apply configuration %s", ver)
-	c, err := udapi.Parse(raw)
-	var p *plan.Plan
+func (l *link) show(p *plan.Plan, err error) {
+	l.applyError = ""
+	if err != nil {
+		l.applyError = err.Error()
+		return
+	}
+	l.summary, l.skipped = p.Summary, p.Skipped
+}
+
+func (a *Agent) preview(l *link, raw string) { l.show(a.plan(l, raw)) }
+
+func (a *Agent) apply(l *link, raw, ver string) {
+	log.Printf("%s: apply configuration %s", l.kind, ver)
+	p, err := a.plan(l, raw)
 	if err == nil {
-		p, err = a.begin(c, raw, ver)
+		err = a.begin(l, p, raw, ver)
 	}
 	if err != nil {
-		log.Printf("configuration %s: %v", ver, err)
-		a.badCfg, a.applyError = ver, err.Error()
-		return
+		log.Printf("%s: configuration %s: %v", l.kind, ver, err)
+		l.badCfg = ver
 	}
-	a.applyError = ""
-	a.setPlan(c, p)
+	l.show(p, err)
 }
 
-func (a *Agent) checkTrial(good bool) {
+func (a *Agent) checkTrial(l *link, good bool) {
 	t := a.trial
-	if t == nil {
-		return
-	}
-	if good {
+	// The services restart in the background, so an early answer from the
+	// controller can still use the old settings.
+	if good && time.Since(t.begun) > settleTime {
 		t.good++
 	}
 	switch {
 	case t.good >= 2:
-		log.Printf("configuration %s works", t.CfgVersion)
-		a.trial, a.badCfg = nil, ""
+		log.Printf("%s: configuration %s works", l.kind, t.CfgVersion)
+		a.trial, l.badCfg = nil, ""
 		os.Remove(path("trial.json"))
-		if err := a.session.MarkApplied(t.CfgVersion); err != nil {
+		if err := l.session.MarkApplied(t.CfgVersion); err != nil {
 			log.Print(err)
 		}
-	case time.Now().After(t.deadline):
-		a.trial, a.badCfg = nil, t.CfgVersion
-		a.applyError = "The Opal could not reach UniFi with the new settings, so the old settings are back."
+		if l == a.gw {
+			a.refreshWiFi()
+		}
+	case time.Since(t.begun) > trialTime:
+		a.trial, l.badCfg = nil, t.CfgVersion
+		l.applyError = "The Opal could not reach UniFi with the new settings, so the old settings are back."
 		if err := rollback(*t); err != nil {
-			a.applyError += " " + err.Error()
+			l.applyError += " " + err.Error()
 			log.Print(err)
 		}
 	}
 }
 
-func (a *Agent) forget() {
-	os.Remove(path("state.json"))
-	a.session, a.bad400, a.badCfg = nil, 0, ""
-	a.summary, a.skipped, a.applyError = nil, nil, ""
+// refreshWiFi applies the Wi-Fi settings again if the router's networks changed
+// what is possible: a Wi-Fi network needs its VLAN to exist.
+func (a *Agent) refreshWiFi() {
+	if !a.settings.WiFi {
+		return
+	}
+	ver, raw := a.ap.current()
+	if raw == "" {
+		return
+	}
+	p, err := a.plan(a.ap, raw)
+	if err == nil && (!slices.Equal(p.Summary, a.ap.summary) || !slices.Equal(p.Skipped, a.ap.skipped)) {
+		a.apply(a.ap, raw, ver)
+	}
+}
+
+func (l *link) forget() {
+	os.Remove(path(l.state))
+	*l = link{kind: l.kind, state: l.state, active: l.active}
 }
 
 func (a *Agent) poke() {
@@ -479,6 +555,8 @@ func (a *Agent) poke() {
 	default:
 	}
 }
+
+var errBusy = errors.New("a change is in progress, try again in two minutes")
 
 // Configure saves new settings and applies them.
 func (a *Agent) Configure(s Settings) error {
@@ -490,7 +568,7 @@ func (a *Agent) Configure(s Settings) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.trial != nil {
-		return errors.New("a change is in progress, try again in two minutes")
+		return errBusy
 	}
 	old := a.settings
 	if err := s.Save(); err != nil {
@@ -499,56 +577,65 @@ func (a *Agent) Configure(s Settings) error {
 	a.settings = s
 	defer a.poke()
 	if old.Controller != s.Controller {
-		a.session = nil
+		a.gw.session, a.ap.session = nil, nil
+	}
+	if old.WiFi && !s.WiFi {
+		if err := Restore(kindWiFi); err != nil {
+			return err
+		}
+		a.ap.session, a.ap.summary, a.ap.skipped, a.ap.applyError = nil, nil, nil, ""
 	}
 	if old.Control && !s.Control {
-		a.badCfg, a.applyError = "", ""
-		return Restore()
+		a.gw.badCfg, a.gw.applyError = "", ""
+		err := Restore(kindGateway)
+		a.refreshWiFi()
+		return err
 	}
 	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN) {
-		a.badCfg = ""
-		a.reapply()
-	} else if a.session != nil {
-		a.previewCurrent()
+		a.gw.badCfg = ""
+		a.reapply(a.gw)
+	} else {
+		a.previewCurrent(a.gw)
 	}
 	return nil
 }
 
-func (a *Agent) current() (ver, raw string) {
-	if a.session == nil {
+func (l *link) current() (ver, raw string) {
+	if l.session == nil {
 		return "", ""
 	}
-	if v, r, ok := a.session.Pending(); ok {
+	if v, r, ok := l.session.Pending(); ok {
 		return v, r
 	}
-	st := a.session.State()
+	st := l.session.State()
 	return st.CfgVersion, st.SystemCfg
 }
 
-func (a *Agent) previewCurrent() {
-	if _, raw := a.current(); raw != "" {
-		a.preview(raw)
+func (a *Agent) previewCurrent(l *link) {
+	if _, raw := l.current(); raw != "" {
+		a.preview(l, raw)
 	}
 }
 
-func (a *Agent) reapply() {
-	if ver, raw := a.current(); raw != "" {
-		a.applyNow(raw, ver)
+func (a *Agent) reapply(l *link) {
+	if ver, raw := l.current(); raw != "" {
+		a.apply(l, raw, ver)
 	}
 }
 
-// Retry applies the configuration again after a failure.
+// Retry applies the configurations again that failed.
 func (a *Agent) Retry() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.settings.Control {
-		return errors.New("UniFi control is off")
-	}
 	if a.trial != nil {
-		return errors.New("a change is in progress")
+		return errBusy
 	}
-	a.badCfg = ""
-	a.reapply()
+	for _, l := range a.links() {
+		if l.applyError != "" && a.controls(l) && a.trial == nil {
+			l.badCfg = ""
+			a.reapply(l)
+		}
+	}
 	a.poke()
 	return nil
 }
@@ -558,49 +645,61 @@ func (a *Agent) Forget() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.trial != nil {
-		return errors.New("a change is in progress, try again in two minutes")
+		return errBusy
 	}
-	a.forget()
+	a.gw.forget()
+	a.ap.forget()
 	a.poke()
 	return nil
 }
 
-// Status is what the settings page shows.
-type Status struct {
-	Settings   Settings `json:"settings"`
+// LinkStatus is the state of one UniFi device.
+type LinkStatus struct {
 	Connected  bool     `json:"connected"`
 	Adopted    bool     `json:"adopted"`
-	LastGood   int64    `json:"last_good"`
 	Error      string   `json:"error"`
 	ApplyError string   `json:"apply_error"`
 	Trial      bool     `json:"trial"`
-	MAC        string   `json:"mac"`
-	LAN        string   `json:"lan"`
-	WAN        string   `json:"wan"`
-	WANName    string   `json:"wan_name"`
-	Clients    int      `json:"clients"`
-	CPU        int      `json:"cpu"`
 	Summary    []string `json:"summary"`
 	Skipped    []string `json:"skipped"`
+}
+
+// Status is what the settings page shows.
+type Status struct {
+	Settings Settings   `json:"settings"`
+	Gateway  LinkStatus `json:"gateway"`
+	WiFi     LinkStatus `json:"wifi"`
+	MAC      string     `json:"mac"`
+	LAN      string     `json:"lan"`
+	WAN      string     `json:"wan"`
+	WANName  string     `json:"wan_name"`
+	Clients  int        `json:"clients"`
 }
 
 func (a *Agent) Status() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.summary == nil && a.applyError == "" {
-		a.previewCurrent()
+	one := func(l *link) LinkStatus {
+		if l.summary == nil && l.applyError == "" {
+			a.previewCurrent(l)
+		}
+		return LinkStatus{Connected: l.connected, Adopted: l.session != nil && l.session.Adopted(),
+			Error: l.lastError, ApplyError: l.applyError, Trial: a.trial != nil && a.trial.Kind == l.kind,
+			Summary: l.summary, Skipped: l.skipped}
 	}
-	s := Status{Settings: a.settings, Connected: a.connected, Error: a.lastError, ApplyError: a.applyError,
-		Trial: a.trial != nil, MAC: a.mac, Summary: a.summary, Skipped: a.skipped}
-	if a.session != nil {
-		s.Adopted = a.session.Adopted()
-	}
-	if !a.lastGood.IsZero() {
-		s.LastGood = a.lastGood.Unix()
-	}
+	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), MAC: a.mac}
 	if l := a.last; l != nil {
-		s.LAN, s.WAN, s.WANName = ipOf(l.lan), ipOf(l.wan), l.wan.Name
-		s.Clients, s.CPU = len(l.clients), l.load.CPU
+		s.LAN, s.WAN, s.WANName, s.Clients = ipOf(l.lan), ipOf(l.wan), l.wan.Name, len(l.clients)
 	}
 	return s
+}
+
+// WANAddress is the internet address, for the page's access check.
+func (a *Agent) WANAddress() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.last == nil {
+		return ""
+	}
+	return ipOf(a.last.wan)
 }

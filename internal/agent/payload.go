@@ -60,7 +60,7 @@ type sample struct {
 	pingsGood int
 	hostname  string
 	lanDHCP   *dhcpRange
-	cfg       *udapi.Config
+	wifi      []router.VAP
 }
 
 type dhcpRange struct {
@@ -258,7 +258,17 @@ func (s *sample) networkTable(mac, wanMAC string) []map[string]any {
 
 func (s *sample) macTable() []map[string]any {
 	t := []map[string]any{}
+	// A Wi-Fi client belongs to the access point, not to the LAN port.
+	wifi := map[string]bool{}
+	for _, v := range s.wifi {
+		for _, c := range v.Stations {
+			wifi[c.MAC] = true
+		}
+	}
 	for _, c := range s.clients {
+		if wifi[c.MAC] {
+			continue
+		}
 		vlan := 1
 		if id, ok := strings.CutPrefix(c.Device, "br-"+plan.Prefix); ok {
 			vlan, _ = strconv.Atoi(id)
