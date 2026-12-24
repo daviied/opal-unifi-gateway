@@ -77,6 +77,7 @@ type Settings struct {
 	WiFi       bool   `json:"wifi"`
 	Ports      bool   `json:"ports"`
 	AutoUpdate bool   `json:"auto_update"`
+	SiteTest   bool   `json:"site_test"` // see sitetest.go
 }
 
 func uciGet(key string) (string, bool) {
@@ -86,7 +87,7 @@ func uciGet(key string) (string, bool) {
 
 func LoadSettings() Settings {
 	get := func(k string) string { v, _ := uciGet("opal-unifi.main." + k); return v }
-	return Settings{Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1", Ports: get("ports") == "1", AutoUpdate: get("auto_update") == "1"}
+	return Settings{Controller: get("controller"), Control: get("control") == "1", ControlWAN: get("control_wan") == "1", WiFi: get("wifi") == "1", Ports: get("ports") == "1", AutoUpdate: get("auto_update") == "1", SiteTest: get("site_test") == "1"}
 }
 
 func (s Settings) Save() error {
@@ -109,6 +110,7 @@ func (s Settings) Save() error {
 		"'\nset opal-unifi.main.wifi='"+b(s.WiFi)+
 		"'\nset opal-unifi.main.ports='"+b(s.Ports)+
 		"'\nset opal-unifi.main.auto_update='"+b(s.AutoUpdate)+
+		"'\nset opal-unifi.main.site_test='"+b(s.SiteTest)+
 		"'\ncommit opal-unifi\n", "uci", "batch")
 	return err
 }

@@ -294,6 +294,9 @@ func buildVPN(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip, say
 		}
 	}
 	buildClients(c, p, corp, guest, f, skip, say)
+	if len(c.SiteToSite) > 0 {
+		skip("Site Magic: this is only a test. The settings are in the recording")
+	}
 	if len(c.OpenVPN)+len(c.OpenVPNRaw) > 0 {
 		skip("OpenVPN: only WireGuard is supported. Use the OpenVPN page of GL.iNet")
 	}

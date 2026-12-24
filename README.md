@@ -108,6 +108,10 @@ The settings are tested with a real UniFi OS Server and a simulated Opal. Items 
 
 If a setting needs a package, the Opal page shows **Install the missing packages**. The Opal downloads them from its own package list.
 
+### Site Magic (test only)
+
+The Opal page has the switch **Site Magic test**. It is off by default. If it is on, the Opal tells UniFi that it can do Site Magic, and records what UniFi sends. It does not make a VPN and does not change the router. To go back, turn the switch off. The recording has no keys, passwords or public addresses.
+
 ### LAN ports (switch)
 
 | Setting | Result |

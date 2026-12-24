@@ -81,6 +81,9 @@ func newServer(a *agent.Agent, u *update.Updater, check func(string) bool) http.
 		}
 		return status(w)
 	}))
+	m.HandleFunc("GET /api/recording", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
+		return reply(w, a.Recording())
+	}))
 	m.HandleFunc("POST /api/forget", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
 		if err := a.Forget(); err != nil {
 			return err

@@ -4,6 +4,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -65,6 +66,7 @@ type Agent struct {
 	gw, ap     *link
 	sw         *link
 	client     *http.Client
+	commands   []json.RawMessage // see sitetest.go
 	meter      router.Meter
 	learner    portLearner
 	mac        string
@@ -352,6 +354,7 @@ func (a *Agent) Run(ctx context.Context) {
 		if a.settings.WiFi && a.ap.session != nil && a.ap.session.Adopted() {
 			s.apMAC = otherMAC(a.mac, 0x40)
 		}
+		s.siteTest = a.settings.SiteTest
 		a.last = s
 		ls := a.links()
 		for _, l := range ls {
@@ -404,7 +407,7 @@ func (a *Agent) step(ctx context.Context, l *link) time.Duration {
 	if sess == nil {
 		return 0
 	}
-	effects, code, err := a.exchange(ctx, sess)
+	effects, code, err := a.exchange(ctx, sess, l == a.gw)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if l.session != sess {
@@ -445,7 +448,7 @@ func (a *Agent) step(ctx context.Context, l *link) time.Duration {
 	return 0
 }
 
-func (a *Agent) exchange(ctx context.Context, s *inform.Session) ([]inform.Effect, int, error) {
+func (a *Agent) exchange(ctx context.Context, s *inform.Session, gateway bool) ([]inform.Effect, int, error) {
 	pkt, err := s.EncodeInform(time.Now())
 	if err != nil {
 		return nil, 0, err
@@ -478,6 +481,9 @@ func (a *Agent) exchange(ctx context.Context, s *inform.Session) ([]inform.Effec
 		return nil, 0, fmt.Errorf("decode the controller reply: %w", err)
 	}
 	kick(p.Payload)
+	if gateway {
+		a.record(p.Payload)
+	}
 	return s.Apply(time.Now(), p.Payload), 200, nil
 }
 

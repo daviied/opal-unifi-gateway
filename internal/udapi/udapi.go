@@ -5,6 +5,7 @@ package udapi
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -53,6 +54,28 @@ const (
 	USGCaps  = 12 | 1<<22 | 1<<23 // traffic schedules and traffic routes
 	USG2Caps = 1<<3 | 1<<20       // encrypted DNS, and its custom servers
 )
+
+// SiteTest is what the gateway declares in addition for the Site Magic test. The
+// program records the settings for it and does not use them yet.
+var SiteTest = map[string]int{
+	"vpn/wireguard/site-to-sites": 20,
+	"routes/ospf":                 20,
+	"routes/ospf/areas":           20,
+	"routes/ospf/interfaces":      20,
+	"routes/access-lists":         20,
+}
+
+const SiteTestCaps = 1<<11 | 1<<18 // WireGuard site-to-site, OSPF
+
+// Declare gives the functions and the bits for the controller.
+func Declare(siteTest bool) (map[string]int, int) {
+	if !siteTest {
+		return Features, Caps
+	}
+	f := maps.Clone(Features)
+	maps.Copy(f, SiteTest)
+	return f, Caps | SiteTestCaps
+}
 
 type ID struct {
 	ID string `json:"id"`
@@ -306,6 +329,7 @@ type Config struct {
 	} `json:"qos/ip"`
 	WireGuard  []WireGuard       `json:"vpn/wireguard/servers"`
 	Clients    []WireGuardClient `json:"vpn/wireguard/clients"`
+	SiteToSite []json.RawMessage `json:"vpn/wireguard/site-to-sites"`
 	OpenVPN    []json.RawMessage `json:"vpn/openvpn/peers"`
 	OpenVPNRaw []json.RawMessage `json:"vpn/openvpn/raws"`
 	PBR        struct {

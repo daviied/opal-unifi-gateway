@@ -108,7 +108,7 @@ func restore() error {
 		}
 	}
 	s := agent.LoadSettings()
-	s.Control, s.ControlWAN, s.WiFi, s.Ports = false, false, false, false
+	s.Control, s.ControlWAN, s.WiFi, s.Ports, s.SiteTest = false, false, false, false, false
 	err := errors.Join(s.Save(), agent.RestoreAll())
 	if was {
 		_, e := router.Run("/etc/init.d/opal-unifi", "start")

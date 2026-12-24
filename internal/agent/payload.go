@@ -69,7 +69,8 @@ type sample struct {
 	// wired has the LAN port index of each device with a cable.
 	wired map[string]int
 	// apMAC is the emulated access point, if it is in use.
-	apMAC string
+	apMAC    string
+	siteTest bool // see sitetest.go
 }
 
 type dhcpRange struct {
@@ -108,11 +109,12 @@ func (s *sample) fill(m map[string]any, mac string) {
 	}
 	m["hostname"] = s.hostname
 	m["uptime"] = s.load.Uptime
+	features, caps := udapi.Declare(s.siteTest)
 	m["udapi_version"] = map[string]any{
 		"path": "/system/ubios/udm/configuration", "version": 48,
-		"versionDetail": udapi.Features, "versionFormat": "v2",
+		"versionDetail": features, "versionFormat": "v2",
 	}
-	m["udapi_caps"], m["usg_caps"], m["usg2_caps"] = udapi.Caps, udapi.USGCaps, udapi.USG2Caps
+	m["udapi_caps"], m["usg_caps"], m["usg2_caps"] = caps, udapi.USGCaps, udapi.USG2Caps
 	m["internet"] = s.pingOK
 
 	// The controller uses the port "name" as the interface identifier.
