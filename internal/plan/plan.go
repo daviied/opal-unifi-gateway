@@ -22,6 +22,9 @@ const (
 	LANPort   = "eth0"
 	WANPort   = "eth1"
 	LANBridge = "br0"
+	// The gateway model with three internet connections has these ports too.
+	RepeaterPort = "eth3"
+	USBPort      = "eth2"
 )
 
 // Option is one value in a section that this program does not own. The old
@@ -72,6 +75,13 @@ type Facts struct {
 	Has func(tool string) bool
 	// ControlWAN permits a change to the internet connection.
 	ControlWAN bool
+	// Sources are the internet connections of the router.
+	Sources []Source
+	// OwnOrder has the programs that select the internet connection in a way
+	// that is not known here.
+	OwnOrder []string
+	// VPNIn permits connections from the networks behind the VPN clients.
+	VPNIn bool
 }
 
 // Bridge gives the OpenWrt section and device for a UniFi bridge.
@@ -211,6 +221,7 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 	buildDNS(c, p, lanNet, skip, say)
 	buildRoutes(c, p, nets, skip, say)
 	buildWAN(c, p, byID, f, done, skip, say)
+	buildOrder(c, p, f, skip, say)
 	buildFirewall(c, p, corp, guest, skip, say)
 
 	buildSystem(c, p, say)
@@ -372,7 +383,9 @@ func buildDNS(c *udapi.Config, p *Plan, lan netip.Prefix, skip, say sayFn) {
 func buildRoutes(c *udapi.Config, p *Plan, nets []local, skip, say sayFn) {
 	n := 0
 	for _, r := range c.Routes {
-		if !r.Enabled {
+		if !r.Enabled || r.Table != 0 || tunnelOf(r) != "" {
+			// The router makes the default route itself. See buildClients
+			// for the routes through a VPN.
 			continue
 		}
 		dst, err := netip.ParsePrefix(r.Destination)
@@ -611,7 +624,7 @@ func destZone(c *udapi.Config, ip string, corp, guest []string) string {
 func wanOnly(sets []string) bool {
 	for _, s := range sets {
 		_, dev, _ := strings.Cut(s, "ADDRv4_")
-		if dev, _, _ = strings.Cut(dev, "."); dev != WANPort && dev != "ppp0" {
+		if dev, _, _ = strings.Cut(dev, "."); dev != WANPort && dev != RepeaterPort && dev != USBPort && dev != "ppp0" {
 			return false
 		}
 	}

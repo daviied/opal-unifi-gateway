@@ -30,8 +30,8 @@ func nextMAC(mac string) string {
 	return hw.String()
 }
 
-func descriptor(mac, ip, hostname string) inform.Descriptor {
-	return inform.Descriptor{
+func descriptor(mac, ip, hostname string, multi bool) inform.Descriptor {
+	d := inform.Descriptor{
 		MAC: mac, Serial: strings.ToUpper(strings.ReplaceAll(mac, ":", "")),
 		Model: Model, ModelDisplay: "Gateway Lite", Version: Version,
 		IP: ip, Hostname: hostname, Type: "uxg",
@@ -42,6 +42,15 @@ func descriptor(mac, ip, hostname string) inform.Descriptor {
 			{IfName: plan.WANPort, Name: "WAN", PortIdx: 2, Media: "GE", IsUplink: true},
 		},
 	}
+	if multi {
+		d.Model, d.ModelDisplay = maxModel, "Gateway Max"
+		d.Ports = []inform.Port{{IfName: plan.LANPort, Name: "LAN", PortIdx: 1, Media: "GE"}, {IfName: "eth1", Name: "LAN", PortIdx: 2, Media: "GE"}}
+		for i := len(places) - 1; i >= 0; i-- {
+			p := places[i]
+			d.Ports = append(d.Ports, inform.Port{IfName: p.ifname, Name: p.group, PortIdx: p.idx, Media: "GE", IsUplink: i == 0})
+		}
+	}
+	return d
 }
 
 // sample is one reading of the router.
@@ -73,6 +82,8 @@ type sample struct {
 	// traffic is the internet traffic of each address.
 	traffic  map[string]router.Bytes
 	siteTest bool // see sitetest.go
+	multi    bool // the model has three internet connections
+	wans     []wan
 }
 
 type dhcpRange struct {
@@ -134,6 +145,10 @@ func (s *sample) fill(m map[string]any, mac string) {
 		macs = append(macs, map[string]any{"mac": s.apMAC, "ip": s.address(kindWiFi), "vlan": 1, "age": 0, "static": false, "uptime": s.load.Uptime})
 	}
 	lanPort["mac_table"] = macs
+	if s.multi {
+		s.fillWANs(m, mac, lanPort, port)
+		return
+	}
 	m["port_table"] = []map[string]any{lanPort, port(2, plan.WANPort, s.wanC, true)}
 	m["config_port_table"] = []map[string]any{
 		{"ifname": plan.LANPort, "networkgroup": "LAN", "name": "LAN", "switch": "none"},
@@ -148,11 +163,47 @@ func (s *sample) fill(m map[string]any, mac string) {
 		{"mac": wanMAC, "name": plan.WANPort, "num_port": 1},
 	}
 	if !m["default"].(bool) {
-		s.fillAdopted(m, mac, wanMAC)
+		w := wan{place: place{ifname: plan.WANPort, idx: 2, group: "WAN"}, net: s.wan, c: s.wanC, latency: s.latency, good: s.pingsGood, n: s.pings}
+		s.fillAdopted(m, mac, []wanPort{{w, wanMAC}}, plan.WANPort)
 	}
 }
 
-func (s *sample) fillAdopted(m map[string]any, mac, wanMAC string) {
+type wanPort struct {
+	wan
+	hw string // MAC address
+}
+
+// fillWANs is the part of fill for the Gateway Max. The ports of the UniFi model
+// show the connections: 5 is the cable, 4 the repeater and 3 USB.
+func (s *sample) fillWANs(m map[string]any, mac string, lanPort map[string]any, port func(int, string, router.Counters, bool) map[string]any) {
+	m["usg2_caps"] = udapi.USG2Caps | udapi.USG2CapWANPorts
+	m["udapi_caps"] = m["udapi_caps"].(int) | udapi.CapsWANOrder
+	uplink := s.active().ifname
+	ports := []map[string]any{lanPort, port(2, "eth1", router.Counters{Speed: 1000, FullDuplex: true}, false)}
+	config := []map[string]any{
+		{"ifname": plan.LANPort, "networkgroup": "LAN", "name": "LAN", "switch": "none"},
+		{"ifname": "eth1", "networkgroup": "LAN", "name": "LAN", "switch": "none"},
+	}
+	eth := []map[string]any{{"mac": mac, "name": plan.LANPort, "num_port": 1}}
+	var wans []wanPort
+	for i := range s.wans {
+		w := &s.wans[i]
+		if w.c.Speed == 0 {
+			w.c.Speed = 1000
+		}
+		hw := w.mac(mac)
+		wans = append(wans, wanPort{*w, hw})
+		ports = append(ports, port(w.idx, w.ifname, w.c, w.ifname == uplink))
+		config = append(config, map[string]any{"ifname": w.ifname, "networkgroup": w.group, "name": w.group, "switch": "none"})
+		eth = append(eth, map[string]any{"mac": hw, "name": w.ifname, "num_port": 1})
+	}
+	m["port_table"], m["config_port_table"], m["ethernet_table"] = ports, config, eth
+	if !m["default"].(bool) {
+		s.fillAdopted(m, mac, wans, uplink)
+	}
+}
+
+func (s *sample) fillAdopted(m map[string]any, mac string, wans []wanPort, uplink string) {
 	l := s.load
 	m["sys_stats"] = map[string]any{
 		"mem_total": l.MemTotal, "mem_used": l.MemUsed, "mem_buffer": l.MemBuffers,
@@ -165,45 +216,50 @@ func (s *sample) fillAdopted(m map[string]any, mac, wanMAC string) {
 	m["system-stats"] = map[string]any{
 		"cpu": strconv.Itoa(l.CPU), "mem": strconv.Itoa(mem), "uptime": strconv.FormatInt(l.Uptime, 10),
 	}
-	latency := int(math.Ceil(s.latency))
-	wan := counters(map[string]any{
-		"name": plan.WANPort, "comment": "WAN", "physical_ports": []int{2}, "num_port": 1,
-		"ip": ipOf(s.wan), "netmask": netmask(s.wan), "mac": wanMAC,
-		"up": s.wan.Up, "enable": true, "speed": s.wanC.Speed, "full_duplex": s.wanC.FullDuplex,
-		"uptime": s.wan.Uptime, "gateway_present": []string{}, "time_delta": 10.0,
-		"nameservers": s.wan.DNS, "latency": latency,
-	}, s.wanC)
-	if s.wan.Gateway != "" {
-		wan["gateways"] = []string{s.wan.Gateway}
-		wan["gateway_present"] = []string{"ipv4"}
+	var ifs []map[string]any
+	stats := map[string]any{}
+	for _, w := range wans {
+		latency := int(math.Ceil(w.latency))
+		r := counters(map[string]any{
+			"name": w.ifname, "comment": w.group, "physical_ports": []int{w.idx}, "num_port": 1,
+			"ip": ipOf(w.net), "netmask": netmask(w.net), "mac": w.hw,
+			"up": w.net.Up, "enable": true, "speed": w.c.Speed, "full_duplex": w.c.FullDuplex,
+			"uptime": w.net.Uptime, "gateway_present": []string{}, "time_delta": 10.0,
+			"nameservers": w.net.DNS, "latency": latency,
+		}, w.c)
+		if w.net.Gateway != "" {
+			r["gateways"] = []string{w.net.Gateway}
+			r["gateway_present"] = []string{"ipv4"}
+		}
+		ifs = append(ifs, r)
+		if w.n == 0 {
+			continue // there is no such connection
+		}
+		avail := 100 * float64(w.good) / float64(w.n)
+		up := map[string]any{
+			"availability": avail, "latency_average": latency, "time_period": 3600,
+			"monitors": []map[string]any{{
+				"type": "icmp", "target": pingTarget, "availability": avail, "latency_average": latency,
+			}},
+		}
+		if w.net.Up {
+			up["uptime"] = w.net.Uptime
+		}
+		stats[w.group] = up
 	}
+	m["uptime_stats"] = stats
 	lan := counters(map[string]any{
 		"name": plan.LANPort, "comment": "LAN", "physical_ports": []int{1}, "num_port": 1,
 		"ip": ipOf(s.lan), "netmask": netmask(s.lan), "mac": mac,
 		"up": s.lan.Up, "enable": true, "speed": s.lanC.Speed, "full_duplex": s.lanC.FullDuplex,
 		"uptime": s.lan.Uptime, "time_delta": 10.0,
 	}, s.lanC)
-	m["if_table"] = []map[string]any{wan, lan}
-	m["uplink"] = plan.WANPort
+	m["if_table"] = append(ifs, lan)
+	m["uplink"] = uplink
 	m["netmask"] = netmask(s.wan)
 
-	avail := 0.0
-	if s.pings > 0 {
-		avail = 100 * float64(s.pingsGood) / float64(s.pings)
-	}
-	up := map[string]any{
-		"availability": avail, "latency_average": latency, "time_period": 3600,
-		"monitors": []map[string]any{{
-			"type": "icmp", "target": pingTarget, "availability": avail, "latency_average": latency,
-		}},
-	}
-	if s.wan.Up {
-		up["uptime"] = s.wan.Uptime
-	}
-	m["uptime_stats"] = map[string]any{"WAN": up}
-
-	m["network_table"] = s.networkTable(mac, wanMAC)
-	m["config_network_wan"] = s.configWAN()
+	m["network_table"] = s.networkTable(mac, wans)
+	m["config_network_wan"] = configWAN(wans[0].net)
 	if s.lan.Addr.IsValid() {
 		c := map[string]any{"cidr": s.lan.Addr.String(), "dhcp_enabled": "false"}
 		if d := s.lanDHCP; d != nil {
@@ -222,12 +278,12 @@ func (s *sample) fillAdopted(m map[string]any, mac, wanMAC string) {
 	}
 }
 
-func (s *sample) configWAN() map[string]any {
+func configWAN(n router.Net) map[string]any {
 	c := map[string]any{"type": "dhcp", "autoneg": true, "full_duplex": true, "speed": "auto", "dhcp_options": []string{}}
-	switch s.wan.Proto {
+	switch n.Proto {
 	case "static":
-		c["type"], c["ip"], c["netmask"], c["gateway"] = "static", ipOf(s.wan), netmask(s.wan), s.wan.Gateway
-		for i, d := range s.wan.DNS {
+		c["type"], c["ip"], c["netmask"], c["gateway"] = "static", ipOf(n), netmask(n), n.Gateway
+		for i, d := range n.DNS {
 			if i < 2 {
 				c["dns"+strconv.Itoa(i+1)] = d
 			}
@@ -238,7 +294,7 @@ func (s *sample) configWAN() map[string]any {
 	return c
 }
 
-func (s *sample) networkTable(mac, wanMAC string) []map[string]any {
+func (s *sample) networkTable(mac string, wans []wanPort) []map[string]any {
 	row := func(name, mac string, up bool, addr netip.Prefix, dev string) map[string]any {
 		c := router.Device(dev)
 		r := map[string]any{
@@ -260,7 +316,10 @@ func (s *sample) networkTable(mac, wanMAC string) []map[string]any {
 		}
 		return n
 	}
-	t := []map[string]any{row(plan.WANPort, wanMAC, s.wan.Up, s.wan.Addr, s.wan.Device)}
+	var t []map[string]any
+	for _, w := range wans {
+		t = append(t, row(w.ifname, w.hw, w.net.Up, w.net.Addr, w.net.Device))
+	}
 	r := row(plan.LANBridge, mac, s.lan.Up, s.lan.Addr, s.lan.Device)
 	r["active_dhcp_lease_count"] = leases(s.lan.Addr)
 	t = append(t, r)

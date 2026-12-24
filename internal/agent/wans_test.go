@@ -1,0 +1,54 @@
+package agent
+
+import (
+	"net/netip"
+	"testing"
+
+	"github.com/daviied/opal-unifi-gateway/internal/plan"
+	"github.com/daviied/opal-unifi-gateway/internal/router"
+	"github.com/daviied/opal-unifi-gateway/internal/udapi"
+)
+
+func TestAddMetrics(t *testing.T) {
+	src := func() []plan.Source {
+		return []plan.Source{{Section: "wan", Metrics: []plan.Metric{{Key: "a"}}}, {Section: "wwan", Metrics: []plan.Metric{{Key: "b"}}}}
+	}
+	s := src()
+	if !addMetrics(s, "kmwan.@member[0]=member\nkmwan.@member[0].interface='wan'\nkmwan.@member[0].metric='1'\nkmwan.wwan=member\nkmwan.wwan.metric='2'\n") ||
+		s[0].Metrics[1] != (plan.Metric{Key: "kmwan.@member[0].metric", Value: 1}) || s[1].Metrics[1].Key != "kmwan.wwan.metric" {
+		t.Errorf("%+v", s)
+	}
+	s = src()
+	if addMetrics(s, "mwan3.a=member\nmwan3.a.interface='wan'\nmwan3.a.metric='1'\nmwan3.b=member\nmwan3.b.interface='wan'\nmwan3.b.metric='2'\n") || len(s[0].Metrics) != 1 {
+		t.Errorf("two entries for one interface are not clear: %+v", s)
+	}
+}
+
+func TestThreeWANs(t *testing.T) {
+	rep := router.Net{Name: "wwan", Device: "none0", Up: true, Addr: netip.MustParsePrefix("10.1.0.2/24"), Gateway: "10.1.0.1"}
+	s := &sample{multi: true, wan: rep, lan: router.Net{Name: "lan"}}
+	for _, p := range places {
+		s.wans = append(s.wans, wan{place: p})
+	}
+	s.wans[0].net = router.Net{Name: "wan", Proto: "static"}
+	s.wans[1].net, s.wans[1].c, s.wans[1].n, s.wans[1].good = rep, router.Counters{Up: true, MAC: "02:00:00:00:00:09"}, 2, 1
+	m := map[string]any{"default": false}
+	s.fill(m, "02:00:00:00:00:01")
+	if m["uplink"] != "eth3" || m["ip"] != "10.1.0.2" || m["usg2_caps"].(int)&udapi.USG2CapWANPorts == 0 {
+		t.Errorf("uplink %v, ip %v, caps %v", m["uplink"], m["ip"], m["usg2_caps"])
+	}
+	macs := map[any]bool{}
+	for _, e := range m["ethernet_table"].([]map[string]any) {
+		macs[e["mac"]] = true
+	}
+	if len(macs) != 4 || len(m["port_table"].([]map[string]any)) != 5 || len(m["if_table"].([]map[string]any)) != 4 {
+		t.Errorf("%v %v %v", macs, m["port_table"], m["if_table"])
+	}
+	st := m["uptime_stats"].(map[string]any)
+	if st["WAN2"].(map[string]any)["availability"] != 50.0 || st["WAN3"] != nil {
+		t.Errorf("%v", st)
+	}
+	if m["config_network_wan"].(map[string]any)["type"] != "static" {
+		t.Error("Internet 1 is the cable")
+	}
+}

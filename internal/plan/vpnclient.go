@@ -23,6 +23,26 @@ const markMask = "0xf0000000"
 // buildClients adds the WireGuard clients. A client gets only the traffic of the
 // traffic routes (see Policy), so its zone is similar to the internet zone.
 func buildClients(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip, say sayFn) {
+	far := FarNets(c)
+	used := map[string]bool{}
+	defer func() {
+		for _, r := range c.Routes {
+			d := tunnelOf(r)
+			if !r.Enabled || d == "" {
+				continue
+			}
+			if n, err := netip.ParsePrefix(r.Destination); err == nil && isLocal(c, n) {
+				skip("Route to %s: a network of the Opal uses the same addresses", r.Destination)
+			} else if !used[d] {
+				skip("Route to %s: its VPN is not available", r.Destination)
+			} else if err != nil || !n.Addr().Is4() || n.Bits() == 0 {
+				skip("Route to %s through a VPN: use a traffic route for this", r.Destination)
+			}
+		}
+	}()
+	for _, t := range p.Run.Tunnels {
+		used[t.Device] = true
+	}
 	var devs []string
 	tables := vpnTables(c)
 	for _, w := range c.Clients {
@@ -48,8 +68,12 @@ func buildClients(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip,
 				t.Table, t.Mark = id, v.mark
 			}
 		}
+		for _, n := range far[t.Device] {
+			t.Routes = append(t.Routes, n.String())
+			say("Route to %s through %s", n, name)
+		}
 		p.Run.Tunnels = append(p.Run.Tunnels, t)
-		devs = append(devs, t.Device)
+		devs, used[t.Device] = append(devs, t.Device), true
 		say("%s (WireGuard) to %s", name, w.Peers[0].Address)
 	}
 	if len(devs) == 0 {
@@ -72,6 +96,9 @@ func buildClients(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip,
 	if len(guest) > 0 {
 		p.Sections = append(p.Sections, forwarding("ufguest", "ufclt"))
 	}
+	if f.VPNIn {
+		vpnIn(p, devs, far, corp, say)
+	}
 	n := 0
 	for _, r := range c.PBR.Rules {
 		if v, ok := tables[tableOf(r)]; ok && v.device != "" && r.On() && r.Destination.Port != "53" {
@@ -91,6 +118,67 @@ func buildClients(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip,
 			continue
 		}
 		p.Run.DNSMasq = append(p.Run.DNSMasq, "ipset=/"+x[0]+"/"+setName(x[1]))
+	}
+}
+
+// tunnelOf gives the VPN of a static route, or "".
+func tunnelOf(r udapi.Route) string {
+	if len(r.NextHops) == 1 {
+		if d := string(r.NextHops[0].Interface); strings.HasPrefix(d, "wgclt") || strings.HasPrefix(d, "wgsrv") {
+			return d
+		}
+	}
+	return ""
+}
+
+// FarNets gives the networks at the other end of each VPN: the static routes of
+// the user through it.
+func FarNets(c *udapi.Config) map[string][]netip.Prefix {
+	out := map[string][]netip.Prefix{}
+	for _, r := range c.Routes {
+		n, err := netip.ParsePrefix(r.Destination)
+		// A default route is for the traffic routes, not for this.
+		if d := tunnelOf(r); d != "" && r.Enabled && err == nil && n.Addr().Is4() && n.Bits() > 0 && !isLocal(c, n) {
+			out[d] = append(out[d], n.Masked())
+		}
+	}
+	return out
+}
+
+func isLocal(c *udapi.Config, n netip.Prefix) bool {
+	for _, i := range c.Interfaces {
+		if p, ok := v4cidr(i); ok && i.Bridge != nil && n.Bits() > 0 && p.Overlaps(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// vpnIn lets the networks at the other end of the VPN clients open connections to
+// the normal networks here and to the router. See also Rules.
+func vpnIn(p *Plan, devs []string, far map[string][]netip.Prefix, corp []string, say sayFn) {
+	i := 0
+	for _, d := range devs {
+		for _, n := range far[d] {
+			i++
+			for _, dest := range []string{"", "lan", "ufvlan"} {
+				if dest == "ufvlan" && len(corp) == 0 {
+					continue
+				}
+				s := Section{Pkg: "firewall", Name: fmt.Sprintf("%sfar%d%s", Prefix, i, dest), Type: "rule"}
+				s.opt("name", "UniFi-VPN-"+d)
+				s.opt("src", "ufclt")
+				if dest != "" {
+					s.opt("dest", dest)
+				}
+				s.opt("src_ip", n.String())
+				s.opt("proto", "all")
+				s.opt("family", "ipv4")
+				s.opt("target", "ACCEPT")
+				p.Sections = append(p.Sections, s)
+			}
+			say("%s can open connections to the devices here", n)
+		}
 	}
 }
 

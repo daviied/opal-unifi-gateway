@@ -17,6 +17,7 @@ type Env struct {
 	Addrs   map[string]netip.Prefix // "br0" -> 192.168.1.1/24
 	VPN     bool                    // WireGuard is available
 	IPSet   bool                    // dnsmasq can collect addresses
+	VPNIn   bool                    // see vpnIn
 }
 
 const (
@@ -82,6 +83,16 @@ func Rules(c *udapi.Config, e Env, blocked []string) (string, []string) {
 					// The port forwards of UPnP. The OpenWrt firewall
 					// examines them after this chain.
 					fmt.Fprintf(&body, "-A %s -m conntrack --ctstate DNAT -j RETURN\n", chainName(name))
+				}
+				if (name == "WAN_IN" || name == "WAN_LOCAL") && e.VPNIn && strings.Contains(r.Description, "Block All Other Traffic") {
+					far := FarNets(c)
+					for _, w := range c.Clients {
+						for _, n := range far["wgclt"+w.ID] {
+							if okName.MatchString(w.ID) {
+								fmt.Fprintf(&body, "-A %s -i wgclt%s -s %s -j RETURN\n", chainName(name), w.ID, n)
+							}
+						}
+					}
 				}
 				lines, err := ruleLines(r, sets, e, known)
 				if err != nil {

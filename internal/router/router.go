@@ -348,8 +348,10 @@ func Clients(devices map[string]bool) []Client {
 var pingRe = regexp.MustCompile(`time=([0-9.]+) ms`)
 
 // Ping returns the round-trip time in milliseconds.
-func Ping(host string) (float64, bool) {
-	out, err := Run("ping", "-c", "1", "-W", "2", host)
+func Ping(host string) (float64, bool) { return ping(host) }
+
+func ping(args ...string) (float64, bool) {
+	out, err := Run("ping", append([]string{"-c", "1", "-W", "2"}, args...)...)
 	if err != nil {
 		return 0, false
 	}

@@ -20,10 +20,10 @@ import (
 
 // packages are the UCI files that each link changes.
 var packages = map[string][]string{
-	kindGateway: {"network", "dhcp", "firewall", "system", "upnpd", "sqm"},
+	kindGateway: {"network", "dhcp", "firewall", "system", "upnpd", "sqm", "kmwan", "mwan3"},
 	kindWiFi:    {"wireless"},
 	// The LAN ports are a part of the network plan of the gateway.
-	kindPorts: {"network", "dhcp", "firewall", "system", "upnpd", "sqm"},
+	kindPorts: {"network", "dhcp", "firewall", "system", "upnpd", "sqm", "kmwan", "mwan3"},
 }
 
 // files gives the UCI files of a link that exist. Some belong to packages that
@@ -91,7 +91,8 @@ type Active struct {
 //	2: DHCP options, DNS record types, time, log, UPnP, smart queues, mDNS,
 //	   dynamic DNS and the VPN server
 //	3: the VPN clients, the traffic routes and encrypted DNS
-const planVersion = 3
+//	4: static routes through a VPN, no default route of the controller
+const planVersion = 4
 
 // wifiPlanVersion is the same for the access point.
 //
@@ -119,7 +120,7 @@ type Trial struct {
 
 // Facts reads the settings that a plan depends on.
 func Facts(s Settings) (plan.Facts, error) {
-	f := plan.Facts{ControlWAN: s.ControlWAN, LANName: "br-lan", Has: tool}
+	f := plan.Facts{ControlWAN: s.ControlWAN, VPNIn: s.VPNIn, LANName: "br-lan", Has: tool}
 	original := map[string]plan.Option{}
 	load("original.json", &original)
 	f.WANPort, _ = uciGet("network.wan.ifname")
@@ -131,6 +132,7 @@ func Facts(s Settings) (plan.Facts, error) {
 		if _, wan := router.Pick(nets); wan.Device != "" {
 			f.WANDevice = wan.Device
 		}
+		f.Sources, f.OwnOrder = sources(nets)
 	}
 	dev, _ := uciGet("network.lan.ifname")
 	if fs := strings.Fields(dev); len(fs) > 0 {
@@ -312,6 +314,8 @@ func reload(kind string, onlyNew bool) error {
 		{"log", "restart", "system"},
 		{"miniupnpd", "restart", "upnpd"},
 		{"sqm", "restart", "sqm"},
+		{"kmwan", "restart", "kmwan"},
+		{"mwan3", "restart", "mwan3"},
 	} {
 		if script := "/etc/init.d/" + c[0]; c[2] != "" {
 			now, _ := os.ReadFile("/etc/config/" + c[2])
@@ -319,7 +323,11 @@ func reload(kind string, onlyNew bool) error {
 			if !exists(script) || onlyNew && string(now) == string(old) {
 				continue
 			}
-			if c[2] != "system" {
+			if slices.Contains(multiWAN, c[2]) {
+				if !startsAtBoot(c[0]) {
+					continue
+				}
+			} else if c[2] != "system" {
 				router.Run(script, "enable")
 			}
 		}
@@ -565,7 +573,7 @@ func Firewall() ([]string, error) {
 	if cfg == nil {
 		st.Blocked = nil
 	}
-	env := plan.Env{Devices: map[string]string{}, Addrs: map[string]netip.Prefix{}}
+	var env plan.Env
 	if nets, err := router.Nets(); err == nil {
 		env = environment(cfg, nets)
 	} else {
@@ -609,7 +617,7 @@ func Firewall() ([]string, error) {
 
 // environment connects the UniFi interface names to the OpenWrt ones.
 func environment(cfg *udapi.Config, nets []router.Net) plan.Env {
-	env := plan.Env{Devices: map[string]string{}, Addrs: map[string]netip.Prefix{}}
+	env := plan.Env{Devices: map[string]string{}, Addrs: map[string]netip.Prefix{}, VPNIn: LoadSettings().VPNIn}
 	lan, wan := router.Pick(nets)
 	add := func(id string, n router.Net) {
 		if n.Device != "" {
@@ -624,6 +632,16 @@ func environment(cfg *udapi.Config, nets []router.Net) plan.Env {
 	add("ppp0", wan)
 	if cfg == nil {
 		return env
+	}
+	if slices.ContainsFunc(cfg.Interfaces, func(i udapi.Interface) bool { return i.Identification.ID == plan.RepeaterPort }) {
+		// The model with three connections: each has its own device.
+		src := router.Sources(nets)
+		for _, p := range places {
+			delete(env.Addrs, p.port)
+			// A rule for a connection that is not there finds nothing.
+			env.Devices[p.port] = "ufi-no-" + p.port
+			add(p.port, src[p.kind])
+		}
 	}
 	for _, i := range cfg.Interfaces {
 		id := i.Identification.ID

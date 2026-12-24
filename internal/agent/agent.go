@@ -77,6 +77,10 @@ type Agent struct {
 	leds       router.LEDs
 	services   *services
 	history    []bool
+	wanPings   pings
+	multi      bool     // the model has three internet connections
+	wanNames   []string // see tendWANs
+	wanDevs    string
 	wake       chan struct{}
 	rebooting  bool
 	installing bool
@@ -162,6 +166,9 @@ func New() (*Agent, error) {
 		sw:       &link{kind: kindPorts, state: "state-ports.json", active: "active-ports.json"},
 	}
 	a.leds = loadLEDs()
+	var m model
+	load(modelFile, &m)
+	a.multi = m.MultiWAN
 	var t Trial
 	if load("trial.json", &t) {
 		log.Print("the router stopped during a trial")
@@ -223,14 +230,15 @@ func (a *Agent) start(l *link) error {
 		l.session = newPortsSession(a, &st, u, host)
 		return nil
 	}
-	l.session = inform.NewSessionWith(descriptor(a.mac, "", host), u,
+	a.chooseModel(st.Adopted)
+	l.session = inform.NewSessionWith(descriptor(a.mac, "", host, a.multi), u,
 		time.Now().Add(-time.Duration(router.Uptime())*time.Second),
 		inform.SessionOptions{
 			Resume: &st, DeferCfgVersion: true,
 			OnChange: func(st inform.SessionState) error { return save(l.state, st) },
 			Payload: inform.PayloadFunc(func(m map[string]any, _ time.Time, st inform.SessionState) {
 				m["default"] = !st.Adopted
-				if a.last != nil {
+				if a.last != nil && a.last.multi == a.multi {
 					a.last.fill(m, a.mac)
 				}
 			}),
@@ -238,7 +246,7 @@ func (a *Agent) start(l *link) error {
 	return nil
 }
 
-func (a *Agent) read(wifi, ports bool, want map[string]string) *sample {
+func (a *Agent) read(wifi, ports, multi bool, want map[string]string) *sample {
 	s := &sample{at: time.Now()}
 	nets, err := router.Nets()
 	if err != nil {
@@ -257,7 +265,11 @@ func (a *Agent) read(wifi, ports bool, want map[string]string) *sample {
 	}
 	s.clients = router.Clients(devs)
 	s.hostname, _ = os.Hostname()
-	if s.wan.Up {
+	if multi {
+		s.multi, s.wans = true, a.readWANs(nets)
+		w := s.active()
+		s.latency, s.pingOK = w.latency, w.pingOK
+	} else if s.wan.Up {
 		s.latency, s.pingOK = router.Ping(pingTarget)
 	}
 	a.history = append(a.history, s.pingOK)
@@ -350,14 +362,14 @@ func (a *Agent) Run(ctx context.Context) {
 	defer a.leave()
 	for {
 		a.mu.Lock()
-		wifi, ports := a.settings.WiFi, a.settings.Ports
+		wifi, ports, multi := a.settings.WiFi, a.settings.Ports, a.multi
 		want := map[string]string{}
 		for _, l := range []*link{a.ap, a.sw} {
 			_, raw := l.current()
 			want[l.kind] = staticIP(raw)
 		}
 		a.mu.Unlock()
-		s := a.read(wifi, ports, want)
+		s := a.read(wifi, ports, multi, want)
 		a.mu.Lock()
 		if a.settings.WiFi && a.ap.session != nil && a.ap.session.Adopted() {
 			s.apMAC = otherMAC(a.mac, 0x40)
@@ -376,6 +388,7 @@ func (a *Agent) Run(ctx context.Context) {
 		a.checkFirewall()
 		a.tendWiFi(s)
 		a.tendServices(s)
+		a.tendWANs(s)
 		wait := interval
 		for _, l := range ls {
 			if d := a.step(ctx, l); d > 0 {
@@ -504,6 +517,9 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 		// the internet connection.
 		log.Printf("%s: the controller removed this device", l.kind)
 		l.badCfg, l.summary, l.skipped, l.applyError = "", nil, nil, ""
+		if l == a.gw && a.multi != a.settings.MultiWAN {
+			l.session = nil // the next session has the other model
+		}
 	case inform.EffectRebooted:
 		if !a.rebooting {
 			log.Printf("%s: the controller asked for a restart", l.kind)
@@ -784,7 +800,10 @@ func (a *Agent) Configure(s Settings) error {
 			return err
 		}
 	}
-	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || portsOff) {
+	if old.MultiWAN != s.MultiWAN && a.gw.session != nil && !a.gw.session.Adopted() {
+		a.gw.session = nil
+	}
+	if s.Control && (!old.Control || old.ControlWAN != s.ControlWAN || old.VPNIn != s.VPNIn || portsOff) {
 		a.gw.badCfg = ""
 		a.reapply(a.gw)
 	} else {
@@ -888,7 +907,12 @@ type Status struct {
 	LAN      string     `json:"lan"`
 	WAN      string     `json:"wan"`
 	WANName  string     `json:"wan_name"`
-	Clients  int        `json:"clients"`
+	// Model is the name that the gateway has in UniFi now.
+	Model string `json:"model"`
+	// Remove is true if the user must remove the gateway in UniFi to get the
+	// model of the settings.
+	Remove  bool `json:"remove"`
+	Clients int  `json:"clients"`
 	// LANPorts is empty if the switch does not tell its state.
 	LANPorts []router.Port `json:"lan_ports"`
 }
@@ -906,6 +930,11 @@ func (a *Agent) Status() Status {
 	}
 	s := Status{Settings: a.settings, Gateway: one(a.gw), WiFi: one(a.ap), Ports: one(a.sw), MAC: a.mac}
 	s.Packages = a.missing() // after the plans above
+	s.Model = "Gateway Lite"
+	if a.multi {
+		s.Model = "Gateway Max"
+	}
+	s.Remove = a.multi != a.settings.MultiWAN && a.gw.session != nil
 	if l := a.last; l != nil {
 		s.LAN, s.WAN, s.WANName, s.Clients = ipOf(l.lan), ipOf(l.wan), l.wan.Name, len(l.clients)
 		if l.portsKnown {

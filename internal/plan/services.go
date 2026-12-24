@@ -263,6 +263,10 @@ func buildVPN(c *udapi.Config, p *Plan, corp, guest []string, f Facts, skip, say
 		if !p.need(f, "wireguard", fmt.Sprintf("VPN server %q", w.Name)) {
 			continue
 		}
+		for _, n := range FarNets(c)[t.Device] {
+			t.Routes = append(t.Routes, n.String())
+			say("Route to %s through VPN server %q", n, w.Name)
+		}
 		p.Run.Tunnels = append(p.Run.Tunnels, t)
 		devs = append(devs, t.Device)
 		s := Section{Pkg: "firewall", Name: Prefix + "vpn_" + w.ID, Type: "rule"}

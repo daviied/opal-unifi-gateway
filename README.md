@@ -9,7 +9,7 @@ In UniFi, the Opal shows as up to three devices:
 
 | Device in UniFi | What it is |
 | --- | --- |
-| Gateway Lite (UXG Lite) | The router |
+| Gateway Lite (UXG Lite), or Gateway Max (optional) | The router |
 | UAP-AC-Lite | The Wi-Fi. It shows only if you turn on Wi-Fi control. |
 | USW Flex Mini | The two LAN ports. It shows only if you turn on LAN port control. |
 
@@ -76,7 +76,41 @@ UniFi OS Server does not run on the Opal. It stays on your server or computer. W
 
 When the Opal reaches the server again, it goes online and gets the new changes.
 
-For hotel or phone internet, set the repeater or USB connection on the GL.iNet page. Keep **Let UniFi change the internet connection** off. For the link to UniFi, set a VPN client (WireGuard) on the GL.iNet page.
+For hotel or phone internet, make the repeater or USB connection on the GL.iNet page. Keep **Let UniFi change the internet connection** off. For the link to UniFi, set a VPN client (WireGuard) on the GL.iNet page.
+
+### Select the internet connection in UniFi
+
+UniFi can set which connection the Opal uses first: Ethernet, repeater or USB. For this, the Opal shows as a Gateway Max, because UniFi permits only one internet connection for a Gateway Lite.
+
+1. On the Opal page, turn on **Show Ethernet, repeater and USB in UniFi**. Save.
+2. In UniFi, remove the Gateway Lite. After about one minute, a **Gateway Max** shows. Adopt it. The networks of the site stay.
+3. Go to **Settings > Internet**. Select **Create New**, name it `Repeater`, set **Port 4**. Then make `USB` with **Port 3**. Port 5 is always Ethernet.
+4. At **WAN Mode**, keep **Failover Only**. Move the rows to set the order. Apply.
+
+- The list shows only the connections that operate now.
+- If the first connection stops, the Opal uses the next one. The program for multi-WAN of the GL.iNet firmware does this. The Opal sets its order if it knows the format. If not, the page tells you to set the order on the GL.iNet page.
+- The name and password of the repeater Wi-Fi stay on the GL.iNet page.
+- Load balancing is not possible.
+- To go back, turn the switch off, remove the Gateway Max and adopt the Gateway Lite.
+
+`opal-unifi wan` on the Opal shows how it selects the connection. The output has no passwords or Wi-Fi names.
+
+### Link to your home (WireGuard)
+
+This connects the network of the Opal and your home in both directions. The two must use different addresses. Example: home `192.168.1.0/24`, Opal `192.168.25.0/24`.
+
+At home (a UniFi gateway with a public address):
+
+1. **Settings > VPN > VPN Server**: make a WireGuard server.
+2. Add a client `Opal`. Turn on the option for the networks behind the client and add the network of the Opal, `192.168.25.0/24`. Download the configuration file.
+
+In the site of the Opal:
+
+1. **Settings > VPN > VPN Client**: make a WireGuard client with the file.
+2. Make a static route: destination `192.168.1.0/24`, type **Interface**, interface = the VPN client.
+3. To let the home connect to devices on the Opal, turn on **Let networks behind a VPN client connect to this network** on the Opal page. Without it, only the Opal side can start connections.
+
+Devices at home see the connections with the VPN address of the Opal.
 
 ## What works
 
@@ -91,12 +125,13 @@ The settings are tested with a real UniFi OS Server and a simulated Opal. Items 
 | DHCP: range, lease time, gateway, DNS, domain, fixed addresses, NTP, WINS, TFTP, WPAD, own options, network boot, UniFi controller | Yes |
 | DNS records: A, wildcard, CNAME, MX, TXT, SRV, a DNS server for a domain | Yes |
 | Firewall rules, groups, blocked clients | Yes, IPv4 only |
-| Port forwards, static routes | Yes |
+| Port forwards, static routes | Yes. Routes through a WireGuard client or server too. |
 | Connection timeouts, time zone, time servers, remote log | Yes |
 | mDNS between networks | Yes, no package necessary |
 | Dynamic DNS (dyndns, No-IP, Afraid, Namecheap, Cloudflare, own server and others) | Yes, no package necessary. Not tested with the real services. |
 | UPnP | Needs `miniupnpd`. Not tested on a real Opal. |
 | Smart queues | Needs `sqm-scripts`. Not tested on a real Opal. They follow the internet connection to the repeater. |
+| Order of the internet connections: Ethernet, repeater, USB | Optional, off by default. Needs a new adoption. Not tested on a real Opal. |
 | VPN server (WireGuard) | Needs WireGuard. Not tested on a real Opal. |
 | Internet (WAN): DHCP, static, PPPoE, VLAN, DNS, MAC clone | Optional, off by default. PPPoE and VLAN are not tested live. |
 | Restart from UniFi, Locate | Yes |
@@ -105,7 +140,7 @@ The settings are tested with a real UniFi OS Server and a simulated Opal. Items 
 | Encrypted DNS | Yes. If no encrypted server answers, for example at a hotel login page, the Opal uses the normal DNS servers. |
 | OpenVPN, IPsec, Teleport, L2TP | No. UniFi does not send them to this model, or the Opal does not have them. Use the GL.iNet page. |
 | IDS/IPS, traffic identification, country block, traffic rules, content filter | No. The Opal does not have sufficient memory or functions. |
-| Speed test, guest portal, IPv6, SNMP, second internet connection | No |
+| Speed test, guest portal, IPv6, SNMP, load balancing | No |
 | Firmware update from UniFi | No. Use the GL.iNet page. |
 
 If a setting needs a package, the Opal page shows **Install the missing packages**. The Opal downloads them from its own package list.

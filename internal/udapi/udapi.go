@@ -3,9 +3,12 @@
 package udapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -53,6 +56,10 @@ const (
 	Caps     = 1 << 9             // WireGuard client
 	USGCaps  = 12 | 1<<22 | 1<<23 // traffic schedules and traffic routes
 	USG2Caps = 1<<3 | 1<<20       // encrypted DNS, and its custom servers
+	// USG2CapWANPorts permits the user to make each port an internet port.
+	USG2CapWANPorts = 1 << 17
+	// CapsWANOrder shows the order of the internet connections in the settings.
+	CapsWANOrder = 1 | 2 | 4
 )
 
 // SiteTest is what the gateway declares in addition for the Site Magic test. The
@@ -79,6 +86,19 @@ func Declare(siteTest bool) (map[string]int, int) {
 
 type ID struct {
 	ID string `json:"id"`
+}
+
+// Name is the name of an interface. The controller writes it as "wgclt1" or as
+// {"id":"wgclt1"}.
+type Name string
+
+func (n *Name) UnmarshalJSON(b []byte) error {
+	var i ID
+	if json.Unmarshal(b, &i) == nil {
+		*n = Name(i.ID)
+		return nil
+	}
+	return json.Unmarshal(b, (*string)(n))
 }
 
 type Address struct {
@@ -262,9 +282,12 @@ type Route struct {
 	Distance    int    `json:"distance"`
 	Description string `json:"description"`
 	Gateway     string `json:"gateway"`
-	NextHops    []struct {
+	// Table is not 0 for the routes that the controller makes itself for each
+	// internet connection.
+	Table    int `json:"table"`
+	NextHops []struct {
 		Gateway   string `json:"gateway"`
-		Interface *ID    `json:"interface"`
+		Interface Name   `json:"interface"`
 	} `json:"nexthops"`
 }
 
@@ -372,6 +395,17 @@ type Config struct {
 			NATPMP  bool `json:"NATPMP"`
 			LANs    []ID `json:"lanInterfaces"`
 		} `json:"upnp"`
+		// Failover has the order of the internet connections.
+		Failover struct {
+			Enabled bool `json:"enabled"`
+			WANs    []struct {
+				Interface Name `json:"interface"`
+				Metric    int  `json:"metric"`
+			} `json:"wanInterfaces"`
+			Groups []struct {
+				Algorithm string `json:"algorithm"`
+			} `json:"failoverGroups"`
+		} `json:"wanFailover"`
 		DHCP []DHCPServer `json:"dhcpServers"`
 		DNS  *struct {
 			Enabled bool         `json:"enabled"`
@@ -445,5 +479,57 @@ func Parse(s string) (*Config, error) {
 			w.UDAPI.TZ = strings.TrimSpace(tz)
 		}
 	}
+	if slices.ContainsFunc(w.UDAPI.Interfaces, func(i Interface) bool { return i.Identification.ID == MaxWANPort }) {
+		b, err := swapPorts([]byte(s))
+		if err != nil {
+			return nil, fmt.Errorf("read controller configuration: %w", err)
+		}
+		tz := w.UDAPI.TZ
+		w.UDAPI = nil
+		if err := json.Unmarshal(b, &w); err != nil {
+			return nil, fmt.Errorf("read controller configuration: %w", err)
+		}
+		w.UDAPI.TZ = tz
+	}
 	return w.UDAPI, nil
+}
+
+// MaxWANPort is the internet port of the model with three internet connections.
+// The other model has "eth1" there.
+const MaxWANPort = "eth4"
+
+var portName = regexp.MustCompile(`^(!?(?:[A-Za-z0-9]+_)*)eth([14])((?:\.[0-9]+)?(?:-[0-9]+)?)$`)
+
+// swapPorts exchanges the names eth1 and eth4, so that the rest of the program
+// always has the internet port with the name eth1.
+func swapPorts(b []byte) ([]byte, error) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, err
+	}
+	other := map[string]string{"1": "4", "4": "1"}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			if m := portName.FindStringSubmatch(x); m != nil {
+				return m[1] + "eth" + other[m[2]] + m[3]
+			}
+		case []any:
+			for i := range x {
+				x[i] = walk(x[i])
+			}
+		case map[string]any:
+			for k, e := range x {
+				// These are texts of the user.
+				if k != "password" && k != "username" && k != "description" {
+					x[k] = walk(e)
+				}
+			}
+		}
+		return v
+	}
+	return json.Marshal(walk(v))
 }
