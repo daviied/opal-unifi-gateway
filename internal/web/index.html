@@ -42,6 +42,9 @@ p{margin:0 0 12px}
 <section id="wsec"><h2>Wi-Fi device</h2><p id="wstate" role="status"></p><p id="whelp" class="dim"></p><p id="werr" class="bad" role="alert"></p></section>
 <section id="psec"><h2 id="ptitle"></h2><p id="pnote" class="dim"></p><ul id="plan"></ul></section>
 <section id="ssec"><h2>Not possible on the Opal</h2><p class="dim">UniFi asked for these items. The Opal did not apply them.</p><ul id="skip"></ul></section>
+<section><h2>Updates</h2><p id="uver"></p><p id="uerr" class="bad" role="alert"></p>
+<div class="row"><button id="uins" hidden></button><button id="uchk" class="alt">Check for updates</button></div>
+<label class="sw"><input id="auto" type="checkbox"><div>Install updates automatically<span>The Opal looks for a new version each day. The network continues to operate during an update.</span></div></label></section>
 <section><h2>Start again</h2><p class="dim">Use this if you removed the Opal from UniFi and it does not come back.</p><button id="forget" class="alt">Reset the UniFi link</button></section>
 </div></main>
 <script>
@@ -65,7 +68,9 @@ function draw(s){cur=s;show(true);const g=s.gateway,w=s.wifi,c=s.settings;
  const sum=(g.summary||[]).concat(c.wifi&&w.summary||[]),sk=(g.skipped||[]).concat(c.wifi&&w.skipped||[]);
  $('psec').hidden=!sum.length;$('ptitle').textContent=c.control?'Set by UniFi':'UniFi wants to set';
  $('pnote').textContent=c.control?'':'The router changes start when you turn on UniFi control. Read the LAN address first.';
- list($('plan'),sum);$('ssec').hidden=!sk.length;list($('skip'),sk)}
+ list($('plan'),sum);$('ssec').hidden=!sk.length;list($('skip'),sk);
+ const u=s.update;$('uver').textContent='Version '+u.version+(u.busy?'. The update to '+u.latest+' is in progress. Log in again when it is complete.':u.newer?'. Version '+u.latest+' is available.':chk&&u.latest?'. This is the latest version.':'');
+ $('uins').hidden=!u.newer||u.busy;$('uins').textContent='Update to '+u.latest;$('uchk').hidden=u.busy;$('auto').checked=c.auto_update;if(u.error)$('uerr').textContent=u.error}
 async function tick(){if(busy)return;try{draw(await api('status'))}catch(e){if(cur&&!$('app').hidden){$('state').textContent='The page cannot reach the router';$('state').className='bad';$('help').textContent='If the LAN address changed, open the new address.'}}}
 async function act(btn,err,fn){busy=btn.disabled=true;err.textContent='';try{await fn()}catch(e){err.textContent=e.message==='Failed to fetch'?'The connection stopped. If the LAN address changed, open the new address.':e.message}busy=btn.disabled=false}
 $('login').onsubmit=e=>{e.preventDefault();act(e.submitter||$('login').querySelector('button'),$('lerr'),async()=>{await api('login',{password:$('pw').value});$('pw').value='';draw(await api('status'))})};
@@ -73,7 +78,11 @@ $('set').oninput=()=>dirty=true;
 $('set').onsubmit=e=>{e.preventDefault();
  if($('control').checked&&cur&&!cur.settings.control){const l=(cur.gateway.summary||[]).find(x=>x.startsWith('LAN address'));
   if(!confirm('UniFi will now control this router.\n'+(l?l+' (now '+cur.lan+').\n':'')+'Wi-Fi and cable clients can disconnect for a short time. Continue?'))return}
- act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked});dirty=false;draw(s)})};
+ act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,auto_update:cur.settings.auto_update});dirty=false;draw(s)})};
+let chk=false;
+$('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
+$('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent='Downloading…';draw(await api('update/install',{}))});
+$('auto').onchange=()=>act($('auto'),$('uerr'),async()=>{const on=$('auto').checked;try{draw(await api('settings',{...cur.settings,auto_update:on}))}catch(e){$('auto').checked=!on;throw e}});
 $('retry').onclick=()=>act($('retry'),$('aerr'),async()=>draw(await api('retry',{})));
 $('forget').onclick=()=>{if(confirm('Reset the UniFi link? First remove the Opal from UniFi. You must then adopt it again.'))act($('forget'),$('serr'),async()=>draw(await api('forget',{})))};
 tick();setInterval(tick,5000);

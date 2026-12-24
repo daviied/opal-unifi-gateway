@@ -1,3 +1,5 @@
+//go:debug x509usefallbackroots=1
+
 // Command opal-unifi makes a GL.iNet Opal appear as a gateway in UniFi.
 package main
 
@@ -15,10 +17,15 @@ import (
 	"time"
 
 	"github.com/daviied/opal-unifi-gateway/internal/agent"
+	"github.com/daviied/opal-unifi-gateway/internal/update"
 	"github.com/daviied/opal-unifi-gateway/internal/web"
 )
 
-var version = "dev"
+// The build sets the version.
+var (
+	version   = "dev"
+	updateURL = "https://github.com/daviied/opal-unifi-gateway/releases/latest/download"
+)
 
 const usage = `opal-unifi - show and control this router in UniFi
 
@@ -76,7 +83,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: ":8089", Handler: web.NotWAN(a, web.Handler(a)), ReadHeaderTimeout: 10 * time.Second}
+	u := update.New(version, updateURL)
+	go u.Run(ctx, a.AutoUpdate)
+	srv := &http.Server{Addr: ":8089", Handler: web.NotWAN(a, web.Handler(a, u)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		// The agent is more important than its page, so it continues.
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

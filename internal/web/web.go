@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/daviied/opal-unifi-gateway/internal/agent"
 	"github.com/daviied/opal-unifi-gateway/internal/router"
+	"github.com/daviied/opal-unifi-gateway/internal/update"
 )
 
 //go:embed index.html
@@ -36,11 +38,17 @@ type server struct {
 
 // Handler gives the pages. The password is the root password of the router,
 // which is also the GL.iNet admin password.
-func Handler(a *agent.Agent) http.Handler { return newServer(a, rootLogin) }
+func Handler(a *agent.Agent, u *update.Updater) http.Handler { return newServer(a, u, rootLogin) }
 
-func newServer(a *agent.Agent, check func(string) bool) http.Handler {
+func newServer(a *agent.Agent, u *update.Updater, check func(string) bool) http.Handler {
 	s := &server{a: a, tokens: map[string]time.Time{}, check: check}
 	m := http.NewServeMux()
+	status := func(w http.ResponseWriter) error {
+		return reply(w, struct {
+			agent.Status
+			Update update.Status `json:"update"`
+		}{a.Status(), u.Status()})
+	}
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
@@ -49,7 +57,7 @@ func newServer(a *agent.Agent, check func(string) bool) http.Handler {
 	})
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("GET /api/status", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
-		return reply(w, a.Status())
+		return status(w)
 	}))
 	m.HandleFunc("POST /api/settings", s.auth(func(w http.ResponseWriter, r *http.Request) error {
 		var v agent.Settings
@@ -59,19 +67,35 @@ func newServer(a *agent.Agent, check func(string) bool) http.Handler {
 		if err := a.Configure(v); err != nil {
 			return err
 		}
-		return reply(w, a.Status())
+		return status(w)
 	}))
 	m.HandleFunc("POST /api/retry", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
 		if err := a.Retry(); err != nil {
 			return err
 		}
-		return reply(w, a.Status())
+		return status(w)
 	}))
 	m.HandleFunc("POST /api/forget", s.auth(func(w http.ResponseWriter, _ *http.Request) error {
 		if err := a.Forget(); err != nil {
 			return err
 		}
-		return reply(w, a.Status())
+		return status(w)
+	}))
+	m.HandleFunc("POST /api/update/check", s.auth(func(w http.ResponseWriter, r *http.Request) error {
+		if err := u.Check(r.Context()); err != nil {
+			return err
+		}
+		return status(w)
+	}))
+	m.HandleFunc("POST /api/update/install", s.auth(func(w http.ResponseWriter, r *http.Request) error {
+		if _, ready := a.AutoUpdate(); !ready {
+			return errors.New("a change is in progress, try again in two minutes")
+		}
+		// The installation continues if the user closes the page.
+		if err := u.Install(context.WithoutCancel(r.Context())); err != nil {
+			return err
+		}
+		return status(w)
 	}))
 	return m
 }

@@ -79,6 +79,17 @@ The Opal page shows each UniFi setting that the Opal cannot apply. The program d
 - A repeater (Wi-Fi to internet) connection stays.
 - The settings page does not open from the internet side.
 
+## Update
+
+Open the Opal page and look at **Updates**.
+
+- **Check for updates** looks for the last release. If there is a newer version, click **Update to ...**.
+- **Install updates automatically** does this each day. It is off by default.
+
+Your settings stay, and the network continues to operate. If the new version does not start in one minute, the old version comes back. The automatic update does not try that version again.
+
+The Opal can download updates only if this repository is public.
+
 ## Stop or remove
 
 - Turn off the two control settings to get your old settings back. The Opal continues to show in UniFi.
@@ -91,7 +102,7 @@ If you removed the Opal from UniFi and it does not come back, click **Reset the 
 
 You need Go. Run `package/build.sh 0.1.0`. The package goes to `dist/`.
 
-To make a release, push a tag such as `v0.1.0`. GitHub Actions then builds the package.
+To make a release, change the number in `VERSION` and push to `main`. GitHub Actions builds the package and makes the release.
 
 ## Notes
 

@@ -663,6 +663,14 @@ func (a *Agent) Forget() error {
 	return nil
 }
 
+// AutoUpdate says if automatic updates are on, and if no change is in progress
+// now.
+func (a *Agent) AutoUpdate() (on, ready bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings.AutoUpdate, a.trial == nil
+}
+
 // LinkStatus is the state of one UniFi device.
 type LinkStatus struct {
 	Connected  bool     `json:"connected"`
