@@ -1,2 +1,84 @@
-# opal-unifi-gateway
-UniFi gateway agent for the GL.iNet Opal (GL-SFT1200)
+# Opal for UniFi
+
+This program makes a GL.iNet Opal (GL-SFT1200) show in UniFi as a gateway. UniFi can then control the Opal. The Opal can be its own site.
+
+> [!WARNING]
+> Nobody has tested this program on a real Opal yet. Tests used OpenWrt 18.06 (the Opal's base system) and a real UniFi OS Server 6.0.24 with Network 10.6.109. Keep the GL.iNet recovery page (U-Boot) in mind before you start.
+
+In UniFi, the Opal shows as two devices:
+
+| Device in UniFi | What it is |
+| --- | --- |
+| Gateway Lite (UXG Lite) | The router |
+| UAP-AC-Lite | The Wi-Fi. It shows only if you turn on Wi-Fi control. |
+
+UniFi has no "Opal" model, so the program uses the names of similar devices.
+
+## Install
+
+1. Download `opal-unifi_<version>.ipk` from **Releases**. Before the first release, get it from **Actions** > last run > **Artifacts**.
+2. Copy it to the Opal and install it:
+   ```sh
+   scp -O opal-unifi_0.1.0.ipk root@192.168.8.1:/tmp/
+   ssh root@192.168.8.1 opkg install /tmp/opal-unifi_0.1.0.ipk
+   ```
+3. Open `http://192.168.8.1:8089`. Log in with the router password.
+
+The package uses approximately 10 MB of flash.
+
+## Connect to UniFi
+
+1. In UniFi, make a new site for the Opal. One site can have only one gateway.
+2. On the Opal page, type the address of the UniFi server. Click **Save**.
+3. In the new site, adopt the **Gateway Lite**.
+4. Look at **Set by UniFi** on the Opal page. It shows what UniFi will change.
+5. Turn on **Let UniFi control this router**. Click **Save**.
+6. If you want UniFi Wi-Fi, turn on **Let UniFi control the Wi-Fi**. Click **Save**. Adopt the **UAP-AC-Lite** in the same site.
+
+The Opal must reach TCP port 8080 of the UniFi server. If the server is at a different location, use a VPN between the two. If you open port 8080 to the internet, permit only the address of the Opal.
+
+At adoption, UniFi learns the LAN address and the DHCP range of the Opal. Thus the LAN address stays the same.
+
+## What works
+
+| Function | Result |
+| --- | --- |
+| Status, traffic, CPU, memory, internet delay, clients | Yes |
+| LAN address, DHCP, fixed IP addresses | Yes |
+| VLAN networks and guest networks | Yes. Tagged LAN ports are not tested. |
+| Firewall rules, groups, blocked clients | Yes, IPv4 only |
+| Port forwards, static routes, DNS records | Yes |
+| Wi-Fi names, passwords, WPA2/WPA3, VLAN, channel | Settings tested. Radio not tested. |
+| Internet (WAN) settings | Optional, off by default. PPPoE is not tested live. |
+| Restart from UniFi | Included, not tested |
+| VPN, IDS/IPS, traffic identification, QoS, speed test, guest portal, IPv6 rules | No |
+| Firmware update from UniFi | No. Use the GL.iNet page. |
+
+The Opal page shows each UniFi setting that the Opal cannot apply. The program does not change an unknown firewall rule into a wider one. It does not apply that rule.
+
+## Safety
+
+- The program saves the old settings before each change.
+- After a change, the Opal must reach UniFi again in 2 minutes. If not, the old settings come back.
+- If the power stops during a change, the old settings also come back.
+- A repeater (Wi-Fi to internet) connection stays.
+- The settings page does not open from the internet side.
+
+## Stop or remove
+
+- Turn off the two control settings to get your old settings back. The Opal continues to show in UniFi.
+- `opkg remove opal-unifi` gives the old settings back and removes the program.
+- `opal-unifi restore` on the command line does the same without the removal.
+
+If you removed the Opal from UniFi and it does not come back, click **Reset the UniFi link** on the Opal page.
+
+## Build
+
+You need Go. Run `package/build.sh 0.1.0`. The package goes to `dist/`.
+
+To make a release, push a tag such as `v0.1.0`. GitHub Actions then builds the package.
+
+## Notes
+
+- This is not a product of Ubiquiti or GL.iNet. A UniFi update can break it. Update UniFi only after you make a backup.
+- The UniFi protocol code is [unifi-emu](https://oddparts.dev/unifi-emu) (MIT license). See `THIRD_PARTY.txt`.

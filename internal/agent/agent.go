@@ -425,9 +425,13 @@ func (a *Agent) effect(l *link, e inform.Effect) {
 func (a *Agent) takePending(l *link) {
 	ver, raw, ok := l.session.Pending()
 	if !ok {
-		return
-	}
-	if !a.controls(l) {
+		// UniFi does not send a configuration again that it thinks is in
+		// use. It is not in use after an interrupted trial, or when UniFi
+		// control was off.
+		if ver, raw = l.current(); raw == "" || !a.controls(l) || l.runs(ver) {
+			return
+		}
+	} else if !a.controls(l) {
 		// Monitor only: report the version so that UniFi shows the
 		// gateway as online, and change nothing.
 		if err := l.session.MarkApplied(ver); err != nil {
@@ -609,6 +613,12 @@ func (l *link) current() (ver, raw string) {
 	}
 	st := l.session.State()
 	return st.CfgVersion, st.SystemCfg
+}
+
+// runs says if the router uses this version of the configuration.
+func (l *link) runs(ver string) bool {
+	var act Active
+	return load(l.active, &act) && act.CfgVersion == ver
 }
 
 func (a *Agent) previewCurrent(l *link) {

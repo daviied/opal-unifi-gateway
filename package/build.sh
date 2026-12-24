@@ -10,6 +10,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH GOMIPS=softfloat go build -trimpath -ldfla
 install -m755 package/files/opal-unifi.init "$W/data/etc/init.d/opal-unifi"
 install -m600 package/files/opal-unifi.config "$W/data/etc/config/opal-unifi"
 install -m755 package/files/firewall.sh "$W/data/usr/share/opal-unifi/firewall.sh"
+install -m644 THIRD_PARTY.txt "$W/data/usr/share/opal-unifi/THIRD_PARTY.txt"
 # "all", because GL.iNet uses its own architecture name for the Opal.
 cat > "$W/control/control" <<C
 Package: opal-unifi
