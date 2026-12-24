@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -74,7 +75,7 @@ type Updater struct {
 }
 
 func New(version, base string) *Updater {
-	u := &Updater{version: version, base: strings.TrimRight(base, "/") + "/", file: packageFile, client: &http.Client{Timeout: 5 * time.Minute}}
+	u := &Updater{version: version, base: strings.TrimRight(base, "/") + "/", file: packageFile, client: &http.Client{Timeout: 5 * time.Minute, Transport: transport()}}
 	u.start = u.install
 	if b, err := os.ReadFile(failedFile); err == nil {
 		if v := strings.TrimSpace(string(b)); newer(v, version) {
@@ -84,6 +85,38 @@ func New(version, base string) *Updater {
 		}
 	}
 	return u
+}
+
+// retryAfter is the time between two tries.
+var retryAfter = 8 * time.Second
+
+// publicDNS are the servers for the update if the DNS of the router fails, for
+// example because it starts again.
+var publicDNS = []string{"1.1.1.1:53", "8.8.8.8:53"}
+
+func transport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	// Without these, one lost connection uses all the time.
+	t.TLSHandshakeTimeout, t.ResponseHeaderTimeout = 15*time.Second, 20*time.Second
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := d.DialContext(ctx, network, addr)
+		var dns *net.DNSError
+		if !errors.As(err, &dns) {
+			return c, err
+		}
+		for _, s := range publicDNS {
+			f := *d
+			f.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, s)
+			}}
+			if c, e := f.DialContext(ctx, network, addr); e == nil {
+				return c, nil
+			}
+		}
+		return nil, err
+	}
+	return t
 }
 
 // Running tells the installation script that this version operates.
@@ -126,7 +159,16 @@ func (u *Updater) get(ctx context.Context, name string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "opal-unifi")
+	// The connection can stop for a short time while the router changes its
+	// network.
 	resp, err := u.client.Do(req)
+	for i := 0; err != nil && i < 2 && ctx.Err() == nil; i++ {
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryAfter):
+			resp, err = u.client.Do(req)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach GitHub: %w", err)
 	}
@@ -156,7 +198,7 @@ func (u *Updater) Check(ctx context.Context) error {
 
 func (u *Updater) manifest(ctx context.Context) (Manifest, error) {
 	var m Manifest
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	b, err := u.get(ctx, "update.json")
 	if err != nil {

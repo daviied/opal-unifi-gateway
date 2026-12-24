@@ -95,7 +95,7 @@ $('set').onsubmit=e=>{e.preventDefault();
  act($('save'),$('serr'),async()=>{const s=await api('settings',{controller:$('ctl').value,control:$('control').checked,control_wan:$('cwan').checked,wifi:$('wifi').checked,ports:$('ports').checked,multi_wan:$('multi').checked,vpn_in:$('vpnin').checked,auto_update:cur.settings.auto_update,site_test:cur.settings.site_test});dirty=false;draw(s)})};
 let chk=false;
 $('uchk').onclick=()=>act($('uchk'),$('uerr'),async()=>{chk=true;draw(await api('update/check',{}))});
-$('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent='Downloading…';draw(await api('update/install',{}))});
+$('uins').onclick=()=>act($('uins'),$('uerr'),async()=>{$('uins').textContent=cur.gateway.trial||cur.wifi.trial||cur.ports.trial?'Waiting for the current change…':'Downloading…';draw(await api('update/install',{}))});
 $('auto').onchange=()=>act($('auto'),$('uerr'),async()=>{const on=$('auto').checked;try{draw(await api('settings',{...cur.settings,auto_update:on}))}catch(e){$('auto').checked=!on;throw e}});
 $('stest').onchange=()=>act($('stest'),$('rerr'),async()=>{const on=$('stest').checked;try{draw(await api('settings',{...cur.settings,site_test:on}))}catch(e){$('stest').checked=!on;throw e}});
 $('rec').onclick=()=>act($('rec'),$('rerr'),async()=>{$('rtxt').value=JSON.stringify(await api('recording'),null,1);$('rbox').hidden=false});

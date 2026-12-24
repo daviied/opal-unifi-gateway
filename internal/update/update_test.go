@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -87,5 +88,53 @@ func TestUpdate(t *testing.T) {
 	}
 	if err := u.Install(ctx); err != nil || started != "0.2.0" || !u.Status().Busy {
 		t.Errorf("%v %q", err, started)
+	}
+}
+
+// The DNS of the router can be off for a short time during a change.
+func TestPublicDNS(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	asked := make(chan bool, 9)
+	go func() {
+		b := make([]byte, 512)
+		for {
+			n, from, err := pc.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			asked <- true
+			// The answer: the question, and 127.0.0.1 for type A.
+			r := append([]byte{}, b[:n]...)
+			end := 12
+			for r[end] != 0 {
+				end += int(r[end]) + 1
+			}
+			end += 5
+			r = r[:end]
+			r[2], r[3], r[10], r[11] = 0x81, 0x80, 0, 0
+			if r[end-3] == 1 {
+				r[7] = 1
+				r = append(r, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 127, 0, 0, 1)
+			}
+			pc.WriteTo(r, from)
+		}
+	}()
+	old := publicDNS
+	publicDNS = []string{pc.LocalAddr().String()}
+	defer func() { publicDNS = old }()
+	s := httptest.NewServer(http.NotFoundHandler())
+	defer s.Close()
+	_, port, _ := net.SplitHostPort(s.Listener.Addr().String())
+	c, err := transport().DialContext(t.Context(), "tcp", "update.invalid:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if len(asked) == 0 {
+		t.Error("the test name exists")
 	}
 }

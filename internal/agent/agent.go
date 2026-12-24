@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,6 +85,7 @@ type Agent struct {
 	wake       chan struct{}
 	rebooting  bool
 	installing bool
+	held       bool // see Hold
 }
 
 func (a *Agent) links() []*link {
@@ -466,7 +468,7 @@ func (a *Agent) step(ctx context.Context, l *link) time.Duration {
 		l.session = nil // the next session has the other model
 		return time.Second
 	}
-	if a.trial == nil {
+	if a.trial == nil && !a.held {
 		a.takePending(l)
 	}
 	if a.trial != nil || !sess.Adopted() {
@@ -583,7 +585,88 @@ func (a *Agent) takePending(l *link) {
 	if ver == l.badCfg {
 		return
 	}
+	if a.unchanged(l, raw) {
+		// UniFi often sends the same settings with a new number. A restart of
+		// the network for them would only disturb the users.
+		log.Printf("%s: configuration %s has no change for the router", l.kind, ver)
+		var act Active
+		load(l.active, &act)
+		act.CfgVersion, act.SystemCfg = ver, raw
+		if err := save(l.active, act); err != nil {
+			log.Print(err)
+			return
+		}
+		if err := l.session.MarkApplied(ver); err != nil {
+			log.Print(err)
+		}
+		return
+	}
 	a.apply(l, raw, ver)
+}
+
+// unchanged says if the router already has all the settings of a configuration.
+func (a *Agent) unchanged(l *link, raw string) bool {
+	var act Active
+	if !load(l.active, &act) || act.Plan != planOf(l.kind) || l.applyError != "" {
+		return false
+	}
+	if act.SystemCfg == raw {
+		return true
+	}
+	if l == a.sw {
+		// The plan of the ports does not have its own part of the result.
+		return false
+	}
+	was, err := a.plan(l, act.SystemCfg)
+	if err != nil {
+		return false
+	}
+	now, err := a.plan(l, raw)
+	if err != nil || !reflect.DeepEqual(was, now) {
+		return false
+	}
+	if l != a.gw {
+		return true
+	}
+	c1, e1 := udapi.Parse(act.SystemCfg)
+	c2, e2 := udapi.Parse(raw)
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	// This is a text for the user.
+	for _, c := range []*udapi.Config{c1, c2} {
+		for i := range c.Services.DHCP {
+			c.Services.DHCP[i].Name = ""
+		}
+	}
+	return reflect.DeepEqual(c1, c2)
+}
+
+// Hold waits for the end of the change in progress and lets no new one start.
+// The caller must call the result, unless this program stops.
+func (a *Agent) Hold(ctx context.Context) (release func(), err error) {
+	set := func(v bool) {
+		a.mu.Lock()
+		a.held = v
+		a.mu.Unlock()
+	}
+	set(true)
+	ctx, cancel := context.WithTimeout(ctx, trialTime+time.Minute)
+	defer cancel()
+	for {
+		a.mu.Lock()
+		ready := a.trial == nil
+		a.mu.Unlock()
+		if ready {
+			return func() { set(false) }, nil
+		}
+		select {
+		case <-ctx.Done():
+			set(false)
+			return nil, errBusy
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func buildGateway(raw string, f plan.Facts) (*plan.Plan, error) {

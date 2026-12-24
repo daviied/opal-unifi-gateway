@@ -97,13 +97,18 @@ func newServer(a *agent.Agent, u *update.Updater, check func(string) bool) http.
 		return status(w)
 	}))
 	m.HandleFunc("POST /api/update/install", s.auth(func(w http.ResponseWriter, r *http.Request) error {
-		if _, ready := a.AutoUpdate(); !ready {
-			return errors.New("a change is in progress, try again in two minutes")
-		}
 		// The installation continues if the user closes the page.
-		if err := u.Install(context.WithoutCancel(r.Context())); err != nil {
+		ctx := context.WithoutCancel(r.Context())
+		release, err := a.Hold(ctx)
+		if err != nil {
 			return err
 		}
+		if err := u.Install(ctx); err != nil {
+			release()
+			return err
+		}
+		// If the installation fails, this program starts again or continues.
+		time.AfterFunc(5*time.Minute, release)
 		return status(w)
 	}))
 	return m

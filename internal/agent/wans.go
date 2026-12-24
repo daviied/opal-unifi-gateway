@@ -210,13 +210,33 @@ func (a *Agent) chooseModel(adopted bool) error {
 	return nil
 }
 
+// orderWrong says if a connection does not have its priority from UniFi.
+func (a *Agent) orderWrong(raw string) bool {
+	f, err := Facts(a.settings)
+	if err != nil {
+		return false
+	}
+	p, err := buildGateway(raw, f)
+	if err != nil {
+		return false
+	}
+	for _, o := range p.Options {
+		if strings.HasSuffix(o.Key, ".metric") {
+			if v, _ := uciGet(o.Key); v != o.Value {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // tendWANs applies the order again if there is a new connection, for example
 // when the user makes the first repeater connection. It also loads the firewall
 // again when a connection gets a different device.
 func (a *Agent) tendWANs(s *sample) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !s.multi || !a.settings.Control || a.trial != nil {
+	if !s.multi || !a.settings.Control || a.trial != nil || a.held {
 		return
 	}
 	var names, devs []string
@@ -234,7 +254,7 @@ func (a *Agent) tendWANs(s *sample) {
 	if oldDevs == "" || !load(a.gw.active, &act) {
 		return
 	}
-	if added {
+	if added && a.orderWrong(act.SystemCfg) {
 		log.Printf("internet connections: %v", names)
 		a.reapply(a.gw)
 		return
