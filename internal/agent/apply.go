@@ -38,7 +38,15 @@ type Active struct {
 	// Wild holds the wildcard DNS entries that this program added. They are
 	// in a list that can also have entries of the user.
 	Wild []string `json:"wild,omitempty"`
+	// Plan is the planVersion of the program that made the settings.
+	Plan int `json:"plan,omitempty"`
 }
+
+// planVersion becomes higher if the same UniFi configuration must give different
+// settings on the router. Then the program applies it again after an update.
+//
+//	1: the VLAN numbers of a switch without "vid"
+const planVersion = 1
 
 // Trial is a change that is not confirmed yet. The file stays on flash, so a
 // power loss during the trial also puts the old settings back.
@@ -67,6 +75,13 @@ func Facts(s Settings) (plan.Facts, error) {
 	original := map[string]plan.Option{}
 	load("original.json", &original)
 	f.Switch = findSwitch(out, f.LANDevice, original)
+	if f.Switch != nil {
+		vid, err := router.SwitchHasVID(f.Switch.Device)
+		if err != nil {
+			return f, err
+		}
+		f.Switch.NoVID = !vid
+	}
 	var act Active
 	if s.Ports && load(activeFile(kindPorts), &act) {
 		if f.Ports, err = plan.ParsePorts(act.SystemCfg); err != nil {
@@ -260,7 +275,7 @@ func (a *Agent) begin(l *link, p *plan.Plan, raw, version string) error {
 		return err
 	}
 	fail := func(err error) error { return errors.Join(err, rollback(t)) }
-	if err := save(l.active, Active{version, raw, p.Wild}); err != nil {
+	if err := save(l.active, Active{version, raw, p.Wild, planVersion}); err != nil {
 		return fail(err)
 	}
 	if l.kind == kindPorts {

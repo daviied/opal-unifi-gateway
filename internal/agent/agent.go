@@ -699,7 +699,11 @@ func (l *link) current() (ver, raw string) {
 // runs says if the router uses this version of the configuration.
 func (l *link) runs(ver string) bool {
 	var act Active
-	return load(l.active, &act) && act.CfgVersion == ver
+	if !load(l.active, &act) || act.CfgVersion != ver {
+		return false
+	}
+	// The plan of the gateway includes the LAN ports.
+	return l.kind != kindGateway || act.Plan == planVersion
 }
 
 func (a *Agent) previewCurrent(l *link) {

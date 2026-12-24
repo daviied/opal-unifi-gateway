@@ -25,6 +25,9 @@ type Switch struct {
 	Ports  string       // members of the LAN switch VLAN: "1 2 6t"
 	Next   int          // first free VLAN index
 	Used   map[int]bool // VLAN numbers of the router itself, such as the WAN
+	// NoVID is true if the driver has no "vid" setting. Then the index of a
+	// VLAN is also its number. The switch of the Opal is such a switch.
+	NoVID bool
 }
 
 // LAN gives the port numbers of the LAN sockets.
@@ -211,8 +214,12 @@ func buildPorts(p *Plan, f Facts, done map[int]bool, next int) {
 func switchVLAN(s *Switch, index, vid int, ports string) Section {
 	sw := Section{Pkg: "network", Name: Prefix + "sw" + strconv.Itoa(vid), Type: "switch_vlan"}
 	sw.opt("device", s.Device)
-	sw.opt("vlan", strconv.Itoa(index))
-	sw.opt("vid", strconv.Itoa(vid))
+	if s.NoVID {
+		sw.opt("vlan", strconv.Itoa(vid))
+	} else {
+		sw.opt("vlan", strconv.Itoa(index))
+		sw.opt("vid", strconv.Itoa(vid))
+	}
 	sw.opt("ports", ports)
 	return sw
 }

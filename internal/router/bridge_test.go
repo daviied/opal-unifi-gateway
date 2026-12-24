@@ -22,3 +22,10 @@ func TestParseBridge(t *testing.T) {
 		t.Errorf("%v", m)
 	}
 }
+
+func TestSwitchVID(t *testing.T) {
+	const opal = "     --vlan\n\tAttribute 1 (int): fid (Get/Set vlan FID)\n\tAttribute 2 (ports): ports (VLAN port mapping)\n     --port\n\tAttribute 1 (int): pvid (Primary VLAN ID)\n"
+	if reVID.MatchString(opal) || !reVID.MatchString("     --vlan\n\tAttribute 1 (int): vid (VLAN ID (0-4094))\n") {
+		t.Error("vid")
+	}
+}

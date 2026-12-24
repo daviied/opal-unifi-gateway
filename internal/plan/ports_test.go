@@ -73,3 +73,19 @@ func TestBadPorts(t *testing.T) {
 		}
 	}
 }
+
+// The switch of the Opal has no "vid", so VLAN 20 must have the index 20.
+func TestSwitchVLANWithoutVID(t *testing.T) {
+	for _, c := range []struct {
+		noVID     bool
+		vlan, vid string
+	}{{true, "20", ""}, {false, "3", "20"}} {
+		got := map[string]string{}
+		for _, o := range switchVLAN(&Switch{Device: "switch0", NoVID: c.noVID}, 3, 20, "1 5t").Opts {
+			got[o[0]] = o[1]
+		}
+		if got["vlan"] != c.vlan || got["vid"] != c.vid || got["ports"] != "1 5t" {
+			t.Errorf("%v: %v", c.noVID, got)
+		}
+	}
+}

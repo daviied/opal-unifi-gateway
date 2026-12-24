@@ -1,9 +1,11 @@
 package router
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Port is the state of one switch port.
@@ -37,4 +39,26 @@ func SwitchPort(dev, port string) (Port, bool) {
 		return Port{}, false
 	}
 	return parsePortLink(out)
+}
+
+var reVID = regexp.MustCompile(`(?m)^\s*Attribute \d+ \(\w+\): vid\b`)
+
+var vids sync.Map // the answers of SwitchHasVID, which do not change
+
+// SwitchHasVID says if the driver can give a VLAN an index that is different
+// from its number.
+func SwitchHasVID(dev string) (bool, error) {
+	if v, ok := vids.Load(dev); ok {
+		return v.(bool), nil
+	}
+	out, err := Run("swconfig", "dev", dev, "help")
+	if err != nil {
+		return false, err
+	}
+	if !strings.Contains(out, "--vlan") {
+		return false, fmt.Errorf("the switch %s does not tell its VLAN settings", dev)
+	}
+	v := reVID.MatchString(out)
+	vids.Store(dev, v)
+	return v, nil
 }
