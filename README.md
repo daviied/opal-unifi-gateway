@@ -39,6 +39,20 @@ The Opal must reach TCP port 8080 of the UniFi server. If the server is at a dif
 
 At adoption, UniFi learns the LAN address and the DHCP range of the Opal. Thus the LAN address stays the same.
 
+## Use as a portable network
+
+The Opal does the routing, Wi-Fi, DHCP and firewall by itself. It keeps the UniFi settings, also after a restart.
+
+UniFi OS Server does not run on the Opal. It stays on your server or computer. While the Opal cannot reach it:
+
+- the network continues to operate
+- UniFi shows the Opal as offline
+- you cannot change the UniFi settings
+
+When the Opal reaches the server again, it goes online and gets the new changes.
+
+For hotel or phone internet, set the repeater or USB connection on the GL.iNet page. Keep **Let UniFi change the internet connection** off. For the link to UniFi, set a VPN client (WireGuard) on the GL.iNet page.
+
 ## What works
 
 | Function | Result |
@@ -50,7 +64,7 @@ At adoption, UniFi learns the LAN address and the DHCP range of the Opal. Thus t
 | Port forwards, static routes, DNS records | Yes |
 | Wi-Fi names, passwords, WPA2/WPA3, VLAN, channel | Settings tested. Radio not tested. |
 | Internet (WAN) settings | Optional, off by default. PPPoE is not tested live. |
-| Restart from UniFi | Included, not tested |
+| Restart from UniFi | Yes |
 | VPN, IDS/IPS, traffic identification, QoS, speed test, guest portal, IPv6 rules | No |
 | Firmware update from UniFi | No. Use the GL.iNet page. |
 
