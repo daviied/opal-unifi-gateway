@@ -63,7 +63,9 @@ func TestVLANOfWAN(t *testing.T) {
 	if strings.Contains(b, "ufi_sw20") || strings.Contains(b, "eth0.20") {
 		t.Error("a UniFi network uses a VLAN of the router")
 	}
-	want(t, strings.Join(p.Skipped, "\n"), "the Opal uses VLAN 20 itself")
+	// It still operates on Wi-Fi.
+	want(t, b, "set network.ufi_20=interface", "set network.ufi_20.ipaddr=")
+	want(t, strings.Join(p.Skipped, "\n"), "the Opal uses VLAN 20 for its WAN port")
 }
 
 func TestBadPorts(t *testing.T) {

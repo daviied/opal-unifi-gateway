@@ -96,7 +96,8 @@ type Active struct {
 //	3: the VPN clients, the traffic routes and encrypted DNS
 //	4: static routes through a VPN, no default route of the controller
 //	5: the LAN ports of the Gateway Max
-const planVersion = 5
+//	6: a network with a VLAN number of the router, only for the Wi-Fi
+const planVersion = 6
 
 // wifiPlanVersion is the same for the access point.
 //

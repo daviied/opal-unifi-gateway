@@ -199,16 +199,19 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 			skip("Network %s: VLAN %d is not valid", id, vid)
 			continue
 		}
-		if f.Switch != nil && f.Switch.Used[vid] {
-			skip("Network %s: the Opal uses VLAN %d itself. Use a different VLAN number", pfx, vid)
-			continue
+		// The WAN port of the Opal is VLAN 2 of its switch, and UniFi gives the
+		// number 2 to the first new network. On the switch, such a network would
+		// connect to the internet port, so it is only for the Wi-Fi.
+		airOnly := f.Switch != nil && f.Switch.Used[vid]
+		if airOnly {
+			skip("Network %s: it operates only on Wi-Fi, because the Opal uses VLAN %d for its WAN port. For the LAN ports, give the network a different VLAN number in UniFi", pfx, vid)
 		}
 		done[vid] = true
 		sec, _ := Bridge(id, f.LANName)
 		s := Section{Pkg: "network", Name: sec, Type: "interface"}
 		s.opt("type", "bridge")
 		s.opt("proto", "static")
-		if f.LANDevice != "" {
+		if f.LANDevice != "" && !airOnly {
 			base, _, _ := strings.Cut(f.LANDevice, ".")
 			s.opt("ifname", fmt.Sprintf("%s.%d", base, vid))
 		}
@@ -217,7 +220,7 @@ func Build(c *udapi.Config, f Facts) (*Plan, error) {
 		// Keep the bridge up when no port is connected.
 		s.opt("bridge_empty", "1")
 		p.Sections = append(p.Sections, s)
-		if f.Switch != nil {
+		if f.Switch != nil && !airOnly {
 			p.Sections = append(p.Sections, switchVLAN(f.Switch, next, vid, f.Switch.members(vid, f.Ports, true)))
 			next++
 		}

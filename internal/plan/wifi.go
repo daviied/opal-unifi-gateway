@@ -144,7 +144,7 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 		if _, vid, ok := strings.Cut(c[a+"br.devname"], "."); ok {
 			net = Prefix + vid
 			if !f.Networks[net] {
-				skip("Wi-Fi %q: network VLAN %s is not on the router. Turn on UniFi control of the router too", ssid, vid)
+				skip("Wi-Fi %q: network VLAN %s is not on the router. Make sure that UniFi control of the router is on, and that the Opal is the router of this network in UniFi", ssid, vid)
 				continue
 			}
 		}

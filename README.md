@@ -75,7 +75,7 @@ A port shows as active in UniFi when a cable with a device is connected. The Opa
 
 You can set the native network, the tagged networks, and turn a port off. An "off" port has no traffic, but its light can stay on. Speed, isolation and storm control are not possible.
 
-The WAN port is not in this device and does not change. If the Opal uses a VLAN number for its WAN port, a UniFi network cannot use the same number.
+The WAN port is not in this device and does not change. The Opal uses VLAN 2 for its WAN port, so a UniFi network with VLAN 2 operates only on Wi-Fi. To use it on the LAN ports, give it a different number in UniFi.
 
 This function uses the switch settings of the Opal. If the program does not find them, the page shows an error and nothing changes.
 
