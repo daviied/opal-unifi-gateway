@@ -1,10 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -62,6 +65,35 @@ func notOnAir(ssids []string, s *sample) []string {
 		}
 	}
 	return out
+}
+
+// noKeyVLANs lists the networks whose private passwords do not get their VLAN. If
+// the Wi-Fi ignores the VLAN, a password could open the wrong network, so this is
+// an error. ignored: the scripts did not write the settings, and time does not help.
+func (r *wifiRun) noKeyVLANs(confs, net string) (missing []string, ignored bool) {
+	if r == nil {
+		return nil, false
+	}
+	var text []byte
+	files, _ := filepath.Glob(confs)
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		text = append(append(text, b...), '\n')
+	}
+	for _, n := range r.Nets {
+		if len(n.KeyVLANs) == 0 || !r.on[n.Section] {
+			continue
+		}
+		if len(files) > 0 && !bytes.Contains(text, []byte("\nvlan_file="+n.VLANFile+"\n")) {
+			return []string{n.SSID}, true
+		}
+		for _, k := range n.KeyVLANs {
+			if _, err := os.Stat(filepath.Join(net, k)); err != nil && !n.DFS {
+				missing = append(missing, n.SSID+": "+k)
+			}
+		}
+	}
+	return missing, false
 }
 
 const basicFile = "wifi-basic.json"

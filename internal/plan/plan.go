@@ -694,7 +694,12 @@ func (p *Plan) Batch(owned []string) string {
 		k := s.Pkg + "." + s.Name
 		fmt.Fprintf(&b, "set %s=%s\n", k, s.Type)
 		for _, o := range s.Opts {
-			fmt.Fprintf(&b, "set %s.%s=%s\n", k, o[0], quote(o[1]))
+			v := quote(o[1])
+			if s.Pkg == "wireless" && o[0] == linesOption {
+				// Only this program writes it, never a text from UniFi.
+				v = "'" + o[1] + "'"
+			}
+			fmt.Fprintf(&b, "set %s.%s=%s\n", k, o[0], v)
 		}
 		for _, o := range s.Lists {
 			fmt.Fprintf(&b, "add_list %s.%s=%s\n", k, o[0], quote(o[1]))

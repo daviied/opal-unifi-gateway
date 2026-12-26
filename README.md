@@ -201,7 +201,7 @@ These settings are tested with a simulated radio. The Wi-Fi software of the Opal
 | Speed limit for each client | Needs `tc` and `kmod-sched`. Not tested on a real Opal. |
 | Lights on or off, Locate, static address | Yes |
 | WPA3, WPA2/WPA3 | If the Wi-Fi software of the Opal has it. If not, WPA2/WPA3 networks use WPA2. Not tested on a real Opal. |
-| Private pre-shared keys | Each password can have its own network (VLAN), if the Wi-Fi software of the Opal can do it. If not, only the passwords for the network of the Wi-Fi itself operate, and the Opal page tells you. The network is WPA2. Not tested on a real Opal. |
+| Private pre-shared keys | Each password can have its own network (VLAN), if the Wi-Fi software of the Opal can do it. The app makes sure that the VLAN is there. If it is not, the app removes the passwords for other networks after two minutes, and the Opal page tells you. The network is WPA2. Not tested on a real Opal. |
 | Band steering, Hotspot 2.0, mesh, a VLAN from RADIUS | No |
 
 The Opal page shows each UniFi setting that the Opal cannot apply. The program does not change an unknown firewall rule into a wider one. It does not apply that rule.

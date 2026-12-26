@@ -835,7 +835,14 @@ func (a *Agent) checkTrial(l *link, good bool) {
 	// controller can still use the old settings.
 	var missing []string
 	if good && time.Since(t.begun) > settleTime {
-		if missing = notOnAir(t.ssids, a.last); len(missing) == 0 {
+		missing = notOnAir(t.ssids, a.last)
+		if l == a.ap {
+			m, ignored := a.run.noKeyVLANs("/var/run/hostapd-*.conf", "/sys/class/net")
+			if missing = append(missing, m...); ignored {
+				t.limit = 0
+			}
+		}
+		if len(missing) == 0 {
 			t.good++
 		}
 	}

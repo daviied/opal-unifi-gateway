@@ -56,6 +56,8 @@ type apNet struct {
 	skip      sayFn
 	extended  bool
 	manyKeys  bool // see privatekeys.go
+	keyVLANs  []string
+	vlanFile  string
 	done      []string
 }
 

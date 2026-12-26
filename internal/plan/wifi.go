@@ -70,6 +70,10 @@ type WiFiNet struct {
 	FiveGHz, DFS  bool
 	Schedule      *Schedule
 	Down, Up      int // speed limit in kbit/s, 0 if none
+	// KeyVLANs has the interfaces that hostapd makes for the VLANs of the
+	// private passwords, and VLANFile is the file that names them.
+	KeyVLANs []string
+	VLANFile string
 }
 
 // Radio names that this program reports for the access point.
@@ -183,6 +187,7 @@ func BuildWiFi(c APConfig, f WiFiFacts) (*Plan, error) {
 			s.opt("disabled", "1")
 		}
 		wn.Down, wn.Up = an.limits()
+		wn.KeyVLANs, wn.VLANFile = an.keyVLANs, an.vlanFile
 		run.Nets = append(run.Nets, wn)
 		p.Sections = append(p.Sections, s)
 		p.Summary = append(p.Summary, fmt.Sprintf("Wi-Fi %q on %s", ssid, band)+an.text())

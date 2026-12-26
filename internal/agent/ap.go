@@ -216,7 +216,7 @@ func keyVLAN() bool {
 		return false
 	}
 	b, err := os.ReadFile(p)
-	return err == nil && bytes.Contains(b, []byte("\x00vlanid\x00")) && bytes.Contains(b, []byte("\x00vlan_file\x00"))
+	return err == nil && bytes.Contains(b, []byte("vlanid\x00")) && bytes.Contains(b, []byte("vlan_file\x00"))
 }
 
 // clock reads the time of the router. Go does not know the time zone file of

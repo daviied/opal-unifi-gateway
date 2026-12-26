@@ -102,7 +102,8 @@ const planVersion = 6
 // wifiPlanVersion is the same for the access point.
 //
 //	2: all Wi-Fi settings, not only the name and the password
-const wifiPlanVersion = 2
+//	3: a VLAN for each private password, also with the scripts of the Opal
+const wifiPlanVersion = 3
 
 func planOf(kind string) int {
 	if kind == kindWiFi {

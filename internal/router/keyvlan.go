@@ -62,12 +62,17 @@ func withVLAN(all, l []Station, vlan int) []Station {
 // remove them.
 func JoinKeyVLANs() {
 	for _, k := range allKeyVLANs() {
-		if _, err := os.Stat("/sys/class/net/" + k.IfName + "/brport"); err == nil {
+		br := "br-ufi_" + strconv.Itoa(k.VLAN)
+		now, _ := filepath.EvalSymlinks("/sys/class/net/" + k.IfName + "/brport/bridge")
+		if filepath.Base(now) == br {
 			continue
 		}
-		br := "br-ufi_" + strconv.Itoa(k.VLAN)
 		if _, err := os.Stat("/sys/class/net/" + br); err != nil {
 			continue
+		}
+		if now != "" {
+			// Some versions of hostapd make a bridge of their own.
+			Run("brctl", "delif", filepath.Base(now), k.IfName)
 		}
 		Run("ip", "link", "set", k.IfName, "up")
 		if _, err := Run("brctl", "addif", br, k.IfName); err != nil {

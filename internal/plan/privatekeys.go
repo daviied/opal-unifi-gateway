@@ -14,6 +14,12 @@ func KeyVLANName(wifi int, vid string) string {
 	return fmt.Sprintf("%s%dv%s", KeyVLANPrefix, wifi, vid)
 }
 
+// linesOption carries more lines to hostapd on a router without the option
+// hostapd_bss_options, as the Opal. Its scripts have the VLAN options only for
+// passwords from a RADIUS server. They write this text, a name that only a RADIUS
+// server sees, as it is into the configuration of hostapd.
+const linesOption = "nasid"
+
 const (
 	KeyVLANPrefix = "ufiw"
 	KeyFilePrefix = "wifi-keys-"
@@ -63,7 +69,7 @@ func (n *apNet) privateKeys(p *Plan, wifi int) bool {
 			continue
 		}
 		switch {
-		case !n.f.KeyVLAN || n.f.Basic || !option("hostapd_bss_options"):
+		case !n.f.KeyVLAN || n.f.Basic || !option("hostapd_bss_options") && !option(linesOption):
 			old = true
 			continue
 		case !n.f.Networks[Prefix+vid]:
@@ -85,9 +91,17 @@ func (n *apNet) privateKeys(p *Plan, wifi int) bool {
 	if len(bridges) > 0 {
 		for _, vid := range slices.Sorted(maps.Keys(bridges)) {
 			fmt.Fprintf(&vlans, "%s %s %s\n", vid, KeyVLANName(wifi, vid), bridges[vid])
+			n.keyVLANs = append(n.keyVLANs, KeyVLANName(wifi, vid))
 		}
-		n.s.list("hostapd_bss_options", "dynamic_vlan=1")
-		n.s.list("hostapd_bss_options", "vlan_file="+n.file(p, vlans.String()))
+		n.vlanFile = n.file(p, vlans.String())
+		lines := []string{"dynamic_vlan=1", "vlan_file=" + n.vlanFile}
+		if option("hostapd_bss_options") {
+			for _, l := range lines {
+				n.s.list("hostapd_bss_options", l)
+			}
+		} else {
+			n.s.opt(linesOption, "opal\n"+strings.Join(lines, "\n"))
+		}
 		n.extended = true
 	}
 	// Fast roaming makes its keys from one password only.
